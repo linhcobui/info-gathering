@@ -46,7 +46,7 @@ def main():
     ap.add_argument("--episodes", type=int, nargs="*")
     ap.add_argument("--episodes-file")
     ap.add_argument("--horizon", type=int, default=34)
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--out", default=None, help="csv; default <run>/probe_hold_eval_<zarr stem>.csv")
     args = ap.parse_args()
     eps = args.episodes or [int(e) for e in open(ROOT / args.episodes_file).read().strip().split(",")]

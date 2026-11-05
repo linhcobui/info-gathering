@@ -47,7 +47,7 @@ def main():
     ap.add_argument("--segment", default="probe", choices=["probe", "smash", "free", "slide_in"],
                     help="pickup segment type to cut at (default probe)")
     ap.add_argument("--horizon", type=int, default=32, help="model steps to imagine after the cut")
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     args = ap.parse_args()
     torch.manual_seed(0)
     dev = torch.device(args.device)

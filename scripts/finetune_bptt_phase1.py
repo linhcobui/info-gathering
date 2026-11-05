@@ -90,7 +90,7 @@ def main():
     ap.add_argument("--max_steps", type=int, default=2000)
     ap.add_argument("--eval_every", type=int, default=25)
     ap.add_argument("--save_every", type=int, default=100)
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     args = ap.parse_args()
     torch.manual_seed(0)
     out = Path(args.out)

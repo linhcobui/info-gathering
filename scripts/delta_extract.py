@@ -18,7 +18,7 @@ sees any of these labels; this script only reads trained models.
 Stage 2 (scripts/delta_analyze.py, system python with scikit-learn) does the probes, the
 t-SNEs and the heatmaps from the .npz written here.
 
-    pixi run python scripts/delta_extract.py --out logdir/delta_diag/run1 --device cuda:1 \
+    pixi run python scripts/delta_extract.py --out logdir/delta_diag/run1 --device cuda:0 \
         --arm D-base=logdir/world_model/.../2026-09-21_11-49-55_memtest4_big_noobs_phase1 ...
 """
 import argparse

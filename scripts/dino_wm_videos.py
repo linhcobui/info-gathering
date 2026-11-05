@@ -82,7 +82,7 @@ def main():
     ap.add_argument("--horizon", type=int, default=20, help="open-loop steps before restarting from real frames")
     ap.add_argument("--fps", type=int, default=8, help="model steps per second of video (real time is 4)")
     ap.add_argument("--out", default=None, help="default: <run>/videos/")
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--zarr", default=None, help="other store (e.g. data/ogbar_v3_eval5.zarr); default: the training one")
     ap.add_argument("--cache-dir", default=None, help="its DINOv2 cache; default: <zarr stem>_dinov2")
     ap.add_argument("--two-panel", action="store_true", help="only real | open-loop (use --horizon 100000: from the start)")

@@ -6,7 +6,7 @@ W=logdir/world_model/smt_phase1_memtest4/window60_phase1
 P=logdir/world_model/smt_phase1_memtest4/2026-09-20_13-58-25_memtest4_phase1
 WPD=$W/readout/main/pixel_decoder_phase1/main
 PPD=$P/readout/2026-09-20_14-32-18/pixel_decoder_phase1/2026-09-20_15-09-31
-DEV=${DEV:-cuda:1}
+DEV=${DEV:-cuda:0}
 while [ ! -e "$WPD/EVALS_DONE" ]; do sleep 120; done
 OUT=docs/WINDOW60_RESULTS.md
 {

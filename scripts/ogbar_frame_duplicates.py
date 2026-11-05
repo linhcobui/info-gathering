@@ -74,7 +74,7 @@ def main():
     ep = ep_of[ms]
     step = np.concatenate([np.arange(b - a) for a, b in zip(*[np.r_[0, np.cumsum([len(np.arange(s, e, 5)) for s, e in zip(starts, ends)])][:-1],
                                                                np.cumsum([len(np.arange(s, e, 5)) for s, e in zip(starts, ends)])])])
-    dev = torch.device("cuda:1")
+    dev = torch.device("cuda:0")
     Xt = torch.from_numpy(X).to(dev)
     sq = (Xt * Xt).sum(1)
     ept, stt = torch.from_numpy(ep).to(dev), torch.from_numpy(step).to(dev)

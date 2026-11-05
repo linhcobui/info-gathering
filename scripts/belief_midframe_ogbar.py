@@ -224,7 +224,7 @@ if __name__ == "__main__":
     ap.add_argument("--steps", default=None, help="comma list of model steps to save (e.g. 0,100)")
     ap.add_argument("--plot-steps", default=None, help="npz from --steps: start-vs-mid figure")
     ap.add_argument("--out", default="figures/ogbar_smt_belief_midframe.npz")
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     a = ap.parse_args()
     if a.plot_steps:
         plot_steps(a.plot_steps)

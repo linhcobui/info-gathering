@@ -185,7 +185,7 @@ def main():
     ap.add_argument("--eval_every", type=int, default=25)
     ap.add_argument("--patience", type=int, default=10, help="evals without improvement before stopping")
     ap.add_argument("--min_delta", type=float, default=0.01, help="relative improvement that counts")
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     args = ap.parse_args()
     torch.manual_seed(0)
     out = Path(args.out)

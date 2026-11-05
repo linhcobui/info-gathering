@@ -70,7 +70,7 @@ def main():
     ap.add_argument("--episode", type=int, default=3)
     ap.add_argument("--cut-probe", type=int, default=2)
     ap.add_argument("--fps", type=int, default=8)
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--generator", choices=["prior", "decoder"], default="prior",
                     help="prior: P chains z, the decoder's first output makes each frame (Markov). decoder: z stays at "

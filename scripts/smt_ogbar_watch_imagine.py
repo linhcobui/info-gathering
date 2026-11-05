@@ -71,7 +71,7 @@ def main():
     ap.add_argument("--episode", type=int, default=3)
     ap.add_argument("--cut-probe", type=int, default=2)
     ap.add_argument("--fps", type=int, default=8)
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     torch.manual_seed(args.seed)

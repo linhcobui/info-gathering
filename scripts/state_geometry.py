@@ -13,7 +13,7 @@ from info_gathering.dataset_smt_prelim import dense_ball_slot
 from world_model.training.loop import to_device
 from world_model.utils.checkpoint import CheckpointManager
 
-DEV = "cuda:1"
+DEV = "cuda:0"
 ARMS = json.loads(os.environ["ARMS"])
 DATA = os.environ.get("DATA", "data/memtest4_big.zarr")
 

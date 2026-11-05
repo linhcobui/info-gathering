@@ -23,7 +23,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", type=float, default=29.0)
     ap.add_argument("--n", type=int, default=8)
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     args = ap.parse_args()
     z = zarr.open_group(str(ROOT / "data/ogbar_v3_400.zarr"), "r")
     ends = z["episode_ends"][:]

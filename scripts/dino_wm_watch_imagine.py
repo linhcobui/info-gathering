@@ -58,7 +58,7 @@ def main():
     ap.add_argument("--episode", type=int, default=3)
     ap.add_argument("--cut-probe", type=int, default=2, help="imagine from the start of this probe's lift (1-based)")
     ap.add_argument("--fps", type=int, default=8)
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     args = ap.parse_args()
 
     state = CheckpointManager.load(args.ckpt)

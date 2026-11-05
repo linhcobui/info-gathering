@@ -46,7 +46,7 @@ def main():
     ap.add_argument("--smt", default="logdir/world_model/smt_ogbar/v3_400_gaussian/checkpoints/wm_latest.pt")
     ap.add_argument("--dino-wm", default="logdir/world_model/dino_wm_ogbar/v3_400_proprio/checkpoints/wm_latest.pt")
     ap.add_argument("--branches", default="data/ogbar_v3_ep033_branches.zarr")
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     args = ap.parse_args()
     torch.manual_seed(0)
     dev = torch.device(args.device)

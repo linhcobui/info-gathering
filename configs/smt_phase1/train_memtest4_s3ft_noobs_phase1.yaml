@@ -17,7 +17,7 @@ hydra:
 
 logdir: logdir/world_model/smt_phase1_twinft/${now:%Y-%m-%d_%H-%M-%S}_s3ft_noobs_phase1
 seed: 0
-device: cuda:1
+device: cuda:0
 
 loader:
   batch_size: 128

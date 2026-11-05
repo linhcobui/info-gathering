@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ALL3 side-by-side: Naive / Align-self-predictions / Align-privileged, all WINDOW60, trained on EVERY swap order
 # of 0-3 swaps (data/memtest4_all3.zarr), tested on 0-3 and 4-8 swaps.
-#   1. Naive (cuda:0) and Align-privileged (cuda:1) in parallel
+#   1. Naive, then Align-privileged (one GPU: cuda:0, one after another)
 #   2. latent actions on the frozen Naive -> its own 3-class labels (label-free choice of the two swap actions)
-#   3. Align-self-predictions (cuda:0); onset probes of the first two meanwhile (cuda:1)
+#   3. onset probes of the first two, then Align-self-predictions (cuda:0)
 #   4. onset probes of Align-self-predictions, then the by-depth table
 # Waits for free RAM before each stage (the shared machine dies above 125 GB).
 set -euo pipefail
@@ -18,11 +18,8 @@ probes() {   # run, device
 }
 
 wait_ram 30; echo "== 1. Naive + Align-privileged $(date)"
-pixi run python scripts/train_smt_phase1.py --config-name train_all3_window60_naive_phase1 device=cuda:0 > $A/naive_train.out 2>&1 &
-P1=$!
-pixi run python scripts/train_smt_phase1.py --config-name train_all3_window60_alignpriv_phase1 device=cuda:1 > $A/alignpriv_train.out 2>&1 &
-P2=$!
-wait $P1; wait $P2
+pixi run python scripts/train_smt_phase1.py --config-name train_all3_window60_naive_phase1 device=cuda:0 > $A/naive_train.out 2>&1
+pixi run python scripts/train_smt_phase1.py --config-name train_all3_window60_alignpriv_phase1 device=cuda:0 > $A/alignpriv_train.out 2>&1
 
 wait_ram 25; echo "== 2. latent actions + labels on the frozen Naive $(date)"
 pixi run python scripts/train_latent_action_prior_phase1.py --run $NAIVE/checkpoints/wm_latest.pt \
@@ -34,11 +31,9 @@ pixi run python scripts/build_psr_align_labels.py --src $NAIVE/latent_action_pri
   --out data/labels_psr_self_all3naive.npz
 
 wait_ram 25; echo "== 3. Align-self-predictions + probes of the first two $(date)"
-pixi run python scripts/train_smt_phase1.py --config-name train_all3_window60_alignselfpred_phase1 device=cuda:0 > $A/alignselfpred_train.out 2>&1 &
-P3=$!
-probes $NAIVE cuda:1
-probes $PRIV cuda:1
-wait $P3
+probes $NAIVE cuda:0
+probes $PRIV cuda:0
+pixi run python scripts/train_smt_phase1.py --config-name train_all3_window60_alignselfpred_phase1 device=cuda:0 > $A/alignselfpred_train.out 2>&1
 
 wait_ram 20; echo "== 4. probes of Align-self-predictions + table $(date)"
 probes $ASP cuda:0

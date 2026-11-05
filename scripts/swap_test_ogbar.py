@@ -41,7 +41,7 @@ def main():
     ap.add_argument("--a", type=int, nargs=2, default=[18, 11], metavar=("EP", "STEP"))
     ap.add_argument("--b", type=int, nargs=2, default=[272, 56], metavar=("EP", "STEP"))
     ap.add_argument("--horizon", type=int, default=40)
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     args = ap.parse_args()
     torch.manual_seed(0)
     dev = torch.device(args.device)

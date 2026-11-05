@@ -102,6 +102,6 @@ if __name__ == "__main__":
     ap.add_argument("--plot")
     ap.add_argument("--n-episodes", type=int, default=10)
     ap.add_argument("--out", default="figures/ogbar_smt_tsne_belief.npz")
-    ap.add_argument("--device", default="cuda:1")
+    ap.add_argument("--device", default="cuda:0")
     a = ap.parse_args()
     plot(a.plot) if a.plot else compute(a)
