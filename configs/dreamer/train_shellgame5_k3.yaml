@@ -1,0 +1,13 @@
+# 5-cup shell game, DreamerV3 trained on exactly 3 swaps (see train_shellgame5.yaml)
+defaults:
+  - train_shellgame5
+  - _self_
+
+data:
+  zarr_path: data/shellgame5_train_k3.zarr
+  pad_to: 70
+
+logdir: logdir/world_model/${model.name}_shellgame5_k3/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+
+wandb:
+  tags: [shellgame5, memory-benchmark, dreamerv3, baseline, k3]

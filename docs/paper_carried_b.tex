@@ -1,0 +1,522 @@
+% Carrying a Minimal Belief -- LaTeX version of docs/PAPER_CARRIED_B.md (2026-11-21).
+% Single file for Overleaf. Figures: upload figures/ball_bottleneck/tsne_carried_b_static_minI.png and
+% figures/ball_bottleneck/carried_b_pca_depth_minI.png next to this file (or adjust the paths in Fig. 2 and 3).
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{caption}
+\setlist{nosep,leftmargin=*}
+
+\newcommand{\KL}{\mathrm{KL}}
+\newcommand{\MSE}{\mathrm{MSE}}
+\newcommand{\BCE}{\mathrm{BCE}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\Ihat}{\hat{I}}
+\newcommand{\run}[1]{\texttt{#1}}
+
+\title{Carrying a Minimal Belief: World-Model Memory That Generalises\\to Unseen and Longer Event Sequences}
+\author{Draft}
+\date{21 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+World models must remember hidden state: things that matter for the future but are not visible now. A learned memory
+that summarises the past can predict well on training data and still fail on new event sequences, because it can
+memorise the sequences it has seen instead of learning how each event changes the hidden state. We study this in a
+cups-and-ball task. A ball is hidden under one of three identical cups, the cups are swapped, and the world model must
+predict what a later lift reveals. Training covers 0--4 swaps and only 8 of the 81 possible 4-swap orders.
+
+Our memory is built in four stages, none of which uses state labels:
+(1) a sequence encoder is pretrained to predict future frames and reward;
+(2) its memory is compressed into an 8-d stochastic bottleneck read by the frozen future decoder;
+(3) the bottleneck is pushed to keep as little information about the history as possible, with the weight on that
+pressure raised step by step at a fixed learning rate until the reward prediction degrades;
+(4) a small recurrent updater learns to carry the bottleneck from the first frame onwards, trained on its own rollouts
+against the bottleneck at every frame (DAgger Memory Training, DMT).
+
+A flow-matching video world model conditioned on this carried memory finds the ball in \textbf{all 551 test episodes
+with 0--10 swaps} (exact find 1.00), against 0.31 at 5--10 swaps for the uncompressed memory and 0.73 for the same
+pipeline without stage~3. On real held-out lifts it scores 0.90 / 0.94 on seen / unseen orders (0.81 / 0.78 without
+stage~3). The memory also keeps calibrated uncertainty: after an empty-cup lift it holds about 50/50 between the two
+remaining cups through 0--3 swaps, while every baseline memory sits at a uniform $1/3$. Two controls isolate the
+cause. The same fine-tuning without the information term leaves generalisation unchanged (0.71 vs.\ 0.97 at 5--10
+swaps in a read-out from the memory). The information term without carrying leaves the target itself no better than
+before (0.34 at 5--10 swaps). Minimal information and carrying are both needed.
+\end{abstract}
+
+% ---------------------------------------------------------------------------------------------------------------------
+\section{Introduction}
+
+A video world model predicts future frames from past frames and actions. When the relevant state is hidden, the model
+needs memory. Two common choices are a long context of past frames and a learned recurrent or summary state. Both can
+fit the training data without representing the hidden state in a way that transfers. A summary of the whole past can
+identify which training sequence it is in and replay the outcome, which works on seen sequences and fails on new ones.
+
+In the shell game, the hidden state is a single categorical variable, the ball's current cup. The rule that updates it
+is simple: a swap of the ball's cup moves the ball. A memory that encodes only the current cup, and updates it with the
+swap rule, generalises to any number and order of swaps. A memory that encodes the history does not.
+
+We build such a memory without labels, from two principles:
+\begin{enumerate}
+  \item \textbf{Minimal sufficiency.} The memory should predict the future (frames and reward) while keeping as little
+  information about the past as possible. Information that the current frames already show costs nothing to drop,
+  because the decoder sees those frames. Information about the past that the current hidden state already summarises,
+  such as the start cup or the swap order, adds nothing.
+  \item \textbf{Carrying.} The memory should be updated frame by frame by a rule that sees only the previous memory
+  and the newest frames. A rule with an 8-d state cannot store the history, so it must apply the event rule.
+\end{enumerate}
+Neither principle is enough alone (Section~\ref{sec:controls}). A minimal target computed by a model that reads the
+whole prefix still recognises seen sequences. A carried state that imitates a history-rich target copies the
+history-rich target's mistakes.
+
+\paragraph{Contributions.}
+\begin{itemize}
+  \item A four-stage, label-free pipeline: future-predictive memory $\to$ bottleneck through the frozen decoder $\to$
+  minimal information via a ramped penalty $\to$ carried updater (DMT) $\to$ world model.
+  \item A constrained way to set the information penalty: raise its weight geometrically at a constant learning rate
+  and stop when the held-out reward loss rises.
+  \item Results on generalisation to unseen orders and $2.5\times$ longer sequences, on real held-out lifts, and on
+  calibrated uncertainty, with paired significance tests and controls.
+  \item Negative results: shaping the memory with triplet or alignment losses, end-to-end training of the carried
+  state, fine-tuning the bottleneck through the world model, and penalising the size or the number of memory updates.
+\end{itemize}
+
+% ---------------------------------------------------------------------------------------------------------------------
+\section{Problem setting}
+
+\subsection{Environment and data}
+
+\paragraph{Shell game.} Three identical cups, one ball, a fixed camera, $64\times64$ px frames. Each episode has these
+phases: (1) settle; (2) a start lift of one or all cups, which may or may not show the ball; (3) $n$ swaps of cup
+pairs, 6 frames each, under no-op actions; (4) 1--3 single-cup end lifts. Actions are 3 bits, one per cup position
+(lift / no-op). The reward $r_t$ is 1 on frames where the ball is visible. Phase timing is fixed. Episodes have at
+most 76 frames.
+
+\paragraph{Training store.} 7{,}200 episodes with 0--4 swaps (157 / 440 / 1{,}347 / 4{,}068 / 1{,}188 by swap
+count). It contains all orders up to 3 swaps but only \textbf{8 of the 81 four-swap orders}. Episodes 0--6{,}699 are
+used for training; 6{,}700--7{,}199 are held out for monitoring and read-outs.
+
+\paragraph{Frames} are encoded once by the frozen SD3 VAE into latents $x_t \in \mathbb{R}^{16\times8\times8}$.
+
+\subsection{Evaluation}
+
+\paragraph{Eval v2.} Each episode's context ends on the last swap frame. The world model then imagines 16 rollouts
+for each of three branches, each branch being a real single-cup lift. A cup counts as ``ball here'' if at least 8 of
+the 16 rollouts show the ball; a detector on the decoded frames decides whether a rollout shows it. \emph{Exact find}
+means all three cups are answered correctly. Episodes: seen 0--4 swap orders (109), unseen 4-swap orders (58), and
+5--10 swaps (64 per count, never trained).
+
+\paragraph{Real lifts.} The context is the real episode up to a real end lift in held-out episodes: 452 lifts from
+seen orders and 87 from unseen 4-swap orders.
+
+\paragraph{Inference (uncertainty).} \emph{A:} the start lift shows one empty cup, then 0--3 swaps follow; the ideal
+belief is 0 at the tracked empty cup and $1/2$ at each other cup. \emph{B:} as A, plus one real end lift; if that lift
+is empty, the ideal belief is 1 at the remaining cup. For each cup, $p$ is the share of rollouts showing the ball there,
+compared with the ideal (Brier score).
+
+\paragraph{Read-outs from the memory itself} (a diagnostic; the true cup is used only for scoring). A 15-nearest-neighbour
+classifier is fitted on the memory at static frames of 100 held-out episodes and applied to the memory at
+the eval-v2 context end.
+
+% ---------------------------------------------------------------------------------------------------------------------
+\section{Method}
+
+The pipeline has four stages (Figure~\ref{fig:pipeline}). Stage~0 is pretrained once. Each later stage trains one
+small part and freezes everything before it.
+
+\begin{figure}[t]
+\centering
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{l}
+\toprule
+\textbf{Stage 0} \quad frames $x_{0..t}$ $\to$ SMT teacher $\to$ $z_t$ (512-d) $\to$ causal decoder $\to$ future $x$, $r$\\[2pt]
+\textbf{Stages 1--2} \quad $z_t$ $\to h \to (\mu_t, \sigma_t) \to b_t$ (8-d) $\to u \to$ \emph{frozen} SMT decoder
+$\to$ future $x$, $r$; \ KL + $\min I(h; b)$\\[2pt]
+\textbf{Stage 3 (DMT)} \quad frames, actions $\to$ updater $f$ $\to$ carried $b_t$ (8-d, the only state) $\approx \mu_t$\\[2pt]
+\textbf{Stage 4} \quad carried $b_t$ $\to$ AdaLN $\to$ flow-matching world model $\to$ imagined frames\\
+\bottomrule
+\end{tabular}}
+\caption{The four stages. In each stage only the named part is trained; everything before it is frozen.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Stage 0: future-predictive memory (SMT, \texorpdfstring{P$_{z\to\text{future}}$}{P z->future} + reward)}
+
+A bidirectional transformer \emph{teacher} reads the frame latents and actions of frames $0..t$ and outputs one
+RMS-normalised 512-d vector $z_t$. A causal \emph{decoder} receives $z_t$ followed by the true frames and actions from
+$t$ onward, and predicts every future latent $x_{t+1}, x_{t+2}, \dots$ and every future reward; each prediction sees
+only $z_t$ and the frames before it. A \emph{posterior} network predicts $z_{t+1}$ from $(z_t, x_{t+1}, a_t)$. The loss is
+\begin{equation}
+L_0 = \MSE(\hat x, x) + \BCE(\hat r, r) + \MSE\big(f_\text{post}(z_t, x_{t+1}, a_t),\, z_{t+1}\big) + 0.1\,L_\text{unif}(z),
+\end{equation}
+where $L_\text{unif} = \log \operatorname{mean}_{i\ne j} \exp(-2\lVert z_i - z_j\rVert^2)$ spreads the memories of a
+batch. Training: 20k steps, batch 128, learning rate $3\times10^{-4}$; 65M parameters.
+
+$z_t$ predicts the future well but is organised by episode history. In a 10-nearest-neighbour test at static frames,
+it agrees with the \emph{start} cup 97\% of the time and with the \emph{current} cup 71\%. It is at chance on unseen
+orders.
+
+\subsection{Stage 1: a stochastic bottleneck through the frozen decoder}
+
+A small network $h$ maps $z_t$ to the mean $\mu_t$ and spread $\sigma_t$ of an 8-d Gaussian. A sample
+$b_t = \mu_t + \sigma_t \epsilon$, $\epsilon \sim \N(0, I)$, is mapped by $u$ back to 512 numbers and replaces $z_t$ in
+the \emph{frozen} stage-0 decoder and reward head:
+\begin{equation}
+L_1 = \MSE(\hat x, x) + \BCE(\hat r, r) + \beta\, \KL\big(\N(\mu_t, \sigma_t^2)\,\Vert\,\N(0, I)\big), \qquad \beta = 0.001,
+\end{equation}
+with $\beta$ ramped up over the first 30\% of training. Only $h$ and $u$ are trained (8k steps, batch 48, learning rate
+$10^{-3}$).
+
+The decoder must be frozen. It was pretrained with the full $z$, so it has already learned to follow cups through the
+future swap frames it is shown. A bottleneck trained jointly with a fresh decoder stayed empty: the new decoder never
+learned to track swaps (Section~\ref{sec:negative}). At $\beta = 0.001$, $b$ holds about 1.1--1.8 nats in 2 of its 8
+dimensions and predicts reveals as well as $z$ (0.81 vs.\ 0.82).
+
+\subsection{Stage 2: minimise the information the bottleneck keeps about the history}
+
+The goals, in order: (1) $b$ predicts the future; (2) $b$ is compressed by the KL term; (3) $b$ keeps as little
+information as possible about the history $h_t = (x_{0..t}, a_{0..t-1})$.
+
+\paragraph{Why the KL is not enough.} Averaged over samples,
+\begin{equation}
+\E\big[\KL(q(b\mid z)\,\Vert\,\N(0,I))\big] = I(h; b) + \KL\big(q(b)\,\Vert\,\N(0,I)\big),
+\end{equation}
+the mutual information plus a penalty on the shape of the overall distribution $q(b)$. The second term also charges
+for a multi-modal code (one cluster per cup). We therefore add an explicit estimate of $I(h;b)$. Since $z_t$ is a
+deterministic function of $h_t$, $I(h;b) = I(z;b)$.
+
+\paragraph{Estimators.} Both use the encoder's own Gaussian $q(b\mid z)$.
+\begin{itemize}
+  \item \emph{Learned-mixture rate:} $\Ihat = \E[\log q(b\mid z) - \log p_\psi(b)]$, where $p_\psi$ is a 16-component
+  Gaussian mixture fitted to the codes at every step by maximum likelihood. This is an upper bound on $I(h;b)$, tight
+  when $p_\psi = q(b)$.
+  \item \emph{Batch mixture:} $\Ihat = \E_i\big[\log q(b_i\mid z_i) - \log \tfrac{1}{B-1}\sum_{j\ne i} q(b_i\mid z_j)\big]$:
+  the other posteriors in the batch stand in for $q(b)$, as in $\beta$-TCVAE.
+\end{itemize}
+A CLUB upper bound was far too loose here (51 nats against a KL of 1.8), because a few posteriors with tiny $\sigma$
+dominate it.
+
+\paragraph{Penalty schedule.} Starting from the stage-1 bottleneck,
+\begin{equation}
+L_2(\lambda) = \MSE + 10\cdot\BCE + 0.001\cdot\KL + \lambda\,\Ihat .
+\end{equation}
+The reward weight of 10 makes the reward the quantity to protect. $\lambda$ follows a geometric ramp at a constant
+learning rate ($3\times10^{-4}$), so that any change in the losses is due to $\lambda$:
+\begin{enumerate}
+  \item \emph{Noise floor:} 1{,}000 steps at $\lambda=0$ with 4 held-out evaluations. For each watched loss $\ell$
+  (all-frame reward BCE, and reward BCE on frames right after a lift starts, found from the actions), this gives a mean
+  $\mu_\ell$ and a spread $s_\ell$.
+  \item \emph{Ramp:} $\lambda_k = \lambda_0\, 2^k$ for 1{,}000 steps each, with $\lambda_0$ set so that
+  $\lambda_0 \Ihat$ is 1\% of the loss.
+  \item \emph{Stop:} at the first stage $k$ where some $\ell > \mu_\ell + \max(3 s_\ell,\, 0.02\,\mu_\ell)$ at two
+  evaluations in a row. Keep the checkpoint from stage $k-1$ and train 3{,}000 more steps at that $\lambda^*$.
+\end{enumerate}
+This approximates the constrained problem $\min I(h;b)$ subject to the reward losses staying at their unconstrained
+level. The ramp stopped at $\lambda^* = 0.031$ for the learned mixture (reward broke at 0.062) and $\lambda^* = 0.035$ for
+the batch mixture (broke at 0.069). On the batch-mixture estimate, the information in $b$ at static frames fell from
+1.58 to 0.83 nats.
+
+\subsection{Stage 3: carry the bottleneck (DMT, DAgger Memory Training)}
+
+A recurrent updater keeps only $b$:
+\begin{equation}
+b_t = b_{t-1} + f\big(b_{t-1},\, e(x_{t-2}),\, e(x_{t-1}),\, e(x_t),\, a_{t-1}\big), \qquad b_{-1} = \text{learned start vector},
+\end{equation}
+where $e$ is a small convolutional frame encoder (128-d output) and $f$ a 3-layer MLP. The three newest frames let $f$
+see motion within a swap without storing it. The targets are $b^*_t = \mu(h(z_t))$ from stage~2, at every frame.
+
+Whole episodes are unrolled from frame 0 on the updater's own states, with no teacher forcing. The loss is the mean
+over frames of $\lVert b_t - b^*_t\rVert^2$, backpropagated through the unroll. We call this DAgger Memory Training
+(DMT): like DAgger, the learner is trained on the states it reaches itself, with the teacher's target as the label at
+each one. Training: 6k steps of 64 episodes, learning rate $10^{-3}$ with a one-cycle schedule; about 5 minutes on one
+GPU.
+
+\subsection{Stage 4: the world model}
+
+A flow-matching video world model on SD3-VAE latents: a transformer with 4 blocks, width 256, 4 heads and patch size 2,
+with spatial and causal temporal attention. It uses 8 context frames and 16 predicted frames, x-prediction with
+diffusion forcing, 16 denoising steps and temporal RoPE. Training: 60k steps of 128 windows, learning rate $10^{-4}$,
+EMA 0.9999.
+
+The carried $b_t$ is computed causally for every frame (frames $0..t$ only) and cached. The world model receives the
+$b$ of the window's last context frame through AdaLN-Zero modulation of every block. The memory is frozen while the world
+model trains. Nothing else differs from the baselines.
+
+% ---------------------------------------------------------------------------------------------------------------------
+\section{Experimental setup}
+
+\paragraph{Baselines.} All use the same world model and recipe, differing only in the memory:
+\begin{itemize}
+  \item P$_\text{ctx}$: no memory beyond the 8-frame window;
+  \item whole past in context, with block-masked attention;
+  \item P$_\text{txt}$: an event log written by a vision-language model and distilled into a student;
+  \item P$_\text{key-frames}$: key frames selected by the event log;
+  \item frozen $z$: the 512-d stage-0 memory itself;
+  \item carried $b$ on the stage-1 $b^*$: the same pipeline without stage~2.
+\end{itemize}
+
+\paragraph{Controls.} \emph{No-I control:} stage~2 with $\lambda = 0$ (the same 4k steps of reward-weighted
+fine-tuning), then DMT. \emph{Target only:} the stage-2 $b^*$ read directly, without carrying. \emph{Privileged target}
+(diagnostic): DMT on the one-hot true cup instead of $b^*$.
+
+\paragraph{Statistics.} Exact McNemar tests on paired episodes. One seed per configuration (the main limitation;
+Section~\ref{sec:discussion}).
+
+% ---------------------------------------------------------------------------------------------------------------------
+\section{Results}
+
+\subsection{Generalisation to unseen orders and longer sequences}
+
+\begin{table}[h]
+\centering
+\caption{Eval-v2 exact find (``ball here'' if $\ge 8$ of 16 rollouts show it; mean over episodes; guessing one cup
+scores 0.33). Training covers 0--4 swaps; every episode with 5--10 swaps is unseen.}
+\label{tab:depth}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccccccc}
+\toprule
+World-model memory & 0--4 seen & 4 unseen & 5 & 6 & 7 & 8 & 9 & 10 & 5--10 \\
+\midrule
+P$_\text{ctx}$ (no memory) & 0.10 & 0.10 & & & & & & & \\
+frozen $z$ (512-d) & 1.00 & 0.40 & 0.22 & 0.41 & 0.34 & 0.27 & 0.33 & 0.30 & 0.31 \\
+carried $b$ on stage-1 $b^*$ & 0.97 & 0.86 & 0.88 & 0.84 & 0.78 & 0.62 & 0.64 & 0.62 & 0.73 \\
+\textbf{carried $b$ on min-I $b^*$ (ours)} & \textbf{1.00} & \textbf{1.00} & \textbf{1.00} & \textbf{1.00} &
+\textbf{1.00} & \textbf{1.00} & \textbf{1.00} & \textbf{1.00} & \textbf{1.00} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Every one of the 551 episodes is right. Paired against the carried $b$ on stage-1 $b^*$, our model is right on 114
+episodes where it is wrong, and the reverse happens 0 times ($p = 10^{-34}$). The frozen $z$ is at chance beyond 4
+swaps.
+
+\subsection{Real held-out lifts}
+
+\begin{table}[h]
+\centering
+\caption{Exact find on real end lifts in held-out episodes (context = the real frames up to the lift).}
+\label{tab:lifts}
+\begin{tabular}{lcc}
+\toprule
+World-model memory & Seen orders (452) & Unseen 4-swap orders (87) \\
+\midrule
+frozen $z$ & 0.92 & 0.38 \\
+carried $b$ on stage-1 $b^*$ & 0.81 & 0.78 \\
+\textbf{carried $b$ on min-I $b^*$} & \textbf{0.90} & \textbf{0.94} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Paired against the carried $b$ on stage-1 $b^*$: seen 58 vs.\ 19 discordant episodes ($p = 10^{-5}$); unseen 14 vs.\
+0 ($p = 10^{-4}$). Per-question accuracy by the true cup (0 / 1 / 2) is 1.00 / 0.94 / 0.94 on seen and
+1.00 / 0.99 / 0.96 on unseen.
+
+\subsection{What causes the gain: controls}
+\label{sec:controls}
+
+\begin{table}[h]
+\centering
+\caption{Ball read from the memory at the eval-v2 context end, without the world model. 15-nearest-neighbour
+classifier fitted on each memory's own static frames of 100 held-out episodes; true cups used for scoring only. For the
+two $b^*$ rows, the first column is 0--4 swaps overall (seen and unseen together).}
+\label{tab:controls}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Memory & Info term & Carried & 0--4 seen & 4 unseen & 5--10 \\
+\midrule
+stage-1 $b^*$ (read directly) & -- & no & 0.55 & & 0.36 \\
+min-I $b^*$ (read directly) & \checkmark & no & 0.49--0.54 & & 0.31--0.34 \\
+carried $b$ on stage-1 $b^*$ & -- & \checkmark & 0.91 & 0.83 & 0.69 \\
+carried $b$, no-I control (same fine-tune, $\lambda=0$) & -- & \checkmark & 0.87 & 0.86 & 0.71 \\
+\textbf{carried $b$ on min-I $b^*$, batch mixture} & \checkmark & \checkmark & \textbf{0.98} & \textbf{0.97} & \textbf{0.97} \\
+\textbf{carried $b$ on min-I $b^*$, learned mixture} & \checkmark & \checkmark & \textbf{0.99} & \textbf{0.97} & \textbf{0.98} \\
+carried $b$ on the true cup (privileged diagnostic) & -- & \checkmark & 1.00 & 1.00 & 1.00 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{The information term without carrying does nothing.} The minimal $b^*$ is no better a ball code than
+  the stage-1 $b^*$: the teacher behind it still reads the whole prefix.
+  \item \textbf{Carrying without the information term reaches 0.69--0.71 at 5--10 swaps.} The fine-tuning alone is not
+  the cause: the no-I control raised the information in $b$ to 2.58 nats, and its carried $b$ is no better.
+  \item \textbf{Both together approach the privileged target.} The privileged run shows the updater can represent the
+  exact swap rule given a clean target, so the limiting factor is the target. Minimising $I(h;b)$ removes what made
+  $b^*$ hard to carry, even though $b^*$ itself is not a better ball code.
+  \item \textbf{Fitting a history-rich target longer hurts.} Training the carried $b$ $5\times$ longer on the stage-1
+  $b^*$ lowered 5--10 swaps from 0.53 to 0.36: the closer the carried state copies a target that memorises seen orders,
+  the less it applies the rule.
+\end{itemize}
+
+\subsection{What the memory looks like}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{tsne_carried_b_static_minI.png}
+\caption{t-SNE of the 8-d memories at 3{,}412 static frames of 150 held-out episodes, coloured by the true cup.
+10-NN cup agreement from other episodes: stage-1 $b^*$ 0.72; min-I $b^*$ 0.74; carried $b$ on stage-1 $b^*$ 0.86;
+no-I control 0.89; carried $b$ on min-I $b^*$ 0.90--0.92.}
+\label{fig:tsne}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{carried_b_pca_depth_minI.png}
+\caption{The carried memory at the eval-v2 context end, projected on its two principal axes, by swap count; colour =
+true cup, grey = static frames of seen episodes. Top: carried $b$ on stage-1 $b^*$, which lies on one axis and drifts
+toward the middle as swaps increase (10-NN 0.92 $\to$ 0.63 at 8--10 swaps). Bottom: carried $b$ on min-I $b^*$, two
+well-separated groups that stay put from 0 to 10 swaps (0.98--0.99).}
+\label{fig:pca}
+\end{figure}
+
+Figure~\ref{fig:tsne} shows the memories at static frames and Figure~\ref{fig:pca} at the end of the swaps. In the
+min-I version, cup~0 lies on the first principal axis, and cups 1 and 2 are separated cleanly along the second.
+
+\paragraph{Cups 1 and 2 in the target.} In both targets, the separation between cups 1 and 2 is 0.2--0.3 of the
+posterior noise, against 1.6--2.6 for cup 0 versus the others: $b^*$ is effectively one bit, ``cup 0 or not'', an
+arbitrary symmetry breaking. The carried $b$ nevertheless separates all three cups. To keep ``cup 0 or not'' correct
+through a swap involving cup~0, the updater must know whether the ball was under cup 1 or cup 2 beforehand. Carrying a
+minimal target forces the updater to represent the full state.
+
+\subsection{Uncertainty}
+
+\begin{table}[h]
+\centering
+\caption{Inference stores. $p$ = share of the 16 rollouts showing the ball under a cup; Brier = mean $(p - \text{ideal})^2$.}
+\label{tab:infer}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+World-model memory & A: $p$ at empty cup (ideal 0) & A: $p$ at 2 candidates (ideal 0.5) & A Brier &
+B inferred: $p$ at ball cup (ideal 1) & B Brier \\
+\midrule
+P$_\text{ctx}$ & 0.29 & 0.31 & 0.065 & 0.50 & 0.133 \\
+whole past in context & 0.30 & 0.30 & 0.072 & 0.51 & 0.125 \\
+P$_\text{txt}$ & 0.28 & 0.32 & 0.064 & 0.49 & 0.133 \\
+P$_\text{key-frames}$ & 0.29 & 0.31 & 0.066 & 0.48 & 0.132 \\
+carried $b$ on stage-1 $b^*$ & 0.12 & 0.40 & 0.040 & 0.71 & 0.067 \\
+\textbf{carried $b$ on min-I $b^*$} & \textbf{0.08} & \textbf{0.45} & \textbf{0.024} & \textbf{0.76} & \textbf{0.058} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Holding a split belief (A).} After an empty lift, the min-I memory rules out the empty cup and keeps the two
+candidates near 0.45 each. The split is the same at every swap count from 0 to 3, and equal at the true and the other
+candidate (0.45 vs.\ 0.46), so the memory is not secretly committing; no episode collapses to a single cup. All
+non-carried memories forget the empty lift.
+
+\paragraph{Combining two pieces of negative evidence (B).} After a second, empty lift, the ball must be under the last
+cup. $p$ reaches only 0.76 there, and exact find in this case is 0.71, against 1.00 when the ball was shown. This is the
+memory's clearest remaining weakness. Training episodes rarely require it, because the end lifts usually stop once the
+ball is found.
+
+% ---------------------------------------------------------------------------------------------------------------------
+\section{What did not work}
+\label{sec:negative}
+
+Numbers are eval-v2 exact find unless stated.
+\begin{itemize}
+  \item \textbf{Shaping $z$ with labels from tests.} VLM-judged triplets on $z$: 1.00 seen / 0.47 unseen. Oracle
+  triplets (same action and reward = positive) broke the memory (0.09). Alignment + uniformity with oracle labels:
+  1.00 / 0.41 unseen, 0.34 at 5--10. Reshaping the history-reading teacher does not make it apply a rule.
+  \item \textbf{End-to-end carried state through the frozen decoder, with no $b^*$ target}: 0.19 / 0.10 / 0.07
+  (0--4 seen / 4 unseen / 5--10). The reward signal arrives only at future lifts, too sparse to teach the swap rule
+  through up to 76 update steps. A dense target at every frame is essential.
+  \item \textbf{Fine-tuning $b$ inside the world model} (flow loss + posterior loss on $b$), three tries: $b$ lost the
+  ball every time (scale collapse, then a read-out at chance even with uniformity reduced $100\times$). The flow loss
+  offers only a weak ball signal, and nothing protects what $b$ holds.
+  \item \textbf{VLM-derived ball labels} for alignment and uniformity on the carried $b$ (245 labels, 89\% correct):
+  unseen real lifts improved (0.85), but 5--10 swaps worsened (0.65); time-matched uniformity was worse (0.51).
+  \item \textbf{Removing time from $b$ with HSIC$(b, t)$}: time read-out only 0.74 $\to$ 0.71; 5--10 swaps 0.67. The
+  dense $b^*$ target pulls the time information back.
+  \item \textbf{Penalising memory updates instead of information} ($z_{t+1} = z_t + \Delta_t$, cost on
+  $\lVert\Delta\rVert$, same ramp). The plain length cost let $b$ shrink rather than simplify. A scale-free version
+  moved updates out of swaps and into reveals (only 5\% of the memory's movement in swaps). Counting updates gave
+  exactly sparse jumps, but only at the episode end: $b$ froze at its initial value, and the decoder, which sees the
+  future frames, tracked the swaps itself. None improved the context-end read-out ($\approx$ 0.55 / 0.33). The
+  cheapest sufficient memory under an update cost is the state at the start, not the state now.
+\end{itemize}
+
+% ---------------------------------------------------------------------------------------------------------------------
+\section{Discussion and limitations}
+\label{sec:discussion}
+
+\paragraph{Why it works.} The frozen future decoder defines what the memory must support, and it already handles what
+the frames show. The information penalty, held at the edge where the reward still holds, removes history detail from the
+target. The carried updater, with an 8-d state and no access to the history, must reproduce that target at every frame
+of every training episode, and the only general way to do so is the event rule. The cleaner the target, the more the
+updater's best fit is the rule rather than a memorised mapping (Section~\ref{sec:controls}).
+
+\paragraph{Limitations.}
+\begin{itemize}
+  \item One seed per configuration; a second seed of the full pipeline is the next check.
+  \item One discrete hidden variable with a simple rule. Continuous hidden variables are being tested on a bar with a
+  hidden centre of mass (OGBar; same pipeline at frame-skip 5, task reward = bar seated in a slot).
+  \item Hyperparameters set on the shell game: the 8-d bottleneck, $\beta = 0.001$, the reward weight of 10 and the 2\%
+  stopping tolerance.
+  \item Elimination of two candidates by combining negative evidence is incomplete.
+  \item Read-outs use the true cup for scoring (evaluation only). No training stage uses state labels; the reward is
+  part of the data.
+  \item A three-model pipeline (SMT, bottleneck, updater, trained in sequence). Folding the stages into one model
+  (minimal information and DMT directly on $z$) is untested; a 512-d carried state may need the information term to do
+  the work that the 8 dimensions do here.
+\end{itemize}
+
+% ---------------------------------------------------------------------------------------------------------------------
+\appendix
+\section{Hyperparameters}
+
+\begin{table}[h]
+\centering
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lllll}
+\toprule
+Stage & Trained & Steps $\times$ batch & Learning rate & Key settings \\
+\midrule
+0 SMT & teacher, decoder, posterior, reward head & 20k $\times$ 128 & $3\times10^{-4}$ &
+$d=512$; 8-layer teacher; 4-layer causal decoder; 8-layer posterior; uniformity 0.1; reward BCE weight 1 \\
+1 bottleneck & $h$, $u$ & 8k $\times$ 48 & $10^{-3}$ & 8-d; $\beta = 0.001$ ramped over 30\% \\
+2 min $I(h;b)$ & $h$, $u$, $p_\psi$ & 1k + 1k/stage + 3k, $\times$ 48 & $3\times10^{-4}$ constant &
+reward $\times10$; $\lambda$ doubles per stage; stop on reward BCE (all / lift frames); tolerance $\max(3\sigma, 2\%)$ \\
+3 DMT & $e$, $f$, $b_{-1}$ & 6k $\times$ 64 episodes & $10^{-3}$ one-cycle & whole-episode unroll; MSE to $b^*$ at every frame \\
+4 world model & world model + AdaLN & 60k $\times$ 128 windows & $10^{-4}$ &
+$4\times256$; 8 context + 16 predicted; x-prediction; diffusion forcing; EMA 0.9999 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Code and runs}
+
+\begin{table}[h]
+\centering
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+Stage & Script & Run / output \\
+\midrule
+0 & \run{scripts/train\_smt\_sd3.py} & \run{logdir/smt\_sd3/sg04s\_smt\_reward\_unif0p1\_s0} \\
+1 & \run{scripts/ball\_bottleneck\_smtdec\_sg.py} & \run{outputs/ball\_bottleneck/smtdec\_b8\_beta0.001} \\
+2 & \run{scripts/ball\_bottleneck\_upd\_sg.py --penalty mog|mix} & \run{outputs/ball\_bottleneck/smtdec\_b8\_info\{mog,mix\}} \\
+3 & \run{scripts/ball\_post\_updater\_sg.py} & \run{outputs/ball\_post/bpost\_info\{mog,mix\}\_b8\_s0} \\
+4 & \run{scripts/train\_sd3fm.py --memory-key}; \run{scripts/binfo\_wm\_chain.sh} & \run{logdir/sd3fm/sg04s\_sd3fm\_pbinfomog\_s0} \\
+eval & \run{eval\_shellgame\_sd3.py}, \run{depth\_table\_sg.py}, \run{infer\_calibration\_sg.py} & \run{logdir/sd3fm/<run>/eval\_shellgame/} \\
+figures & \run{scripts/tsne\_carried\_b\_sg.py cuda:0 minI} & \run{figures/ball\_bottleneck/*\_minI.png} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\end{document}

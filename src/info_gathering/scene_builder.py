@@ -19,20 +19,22 @@ def _cup_body(name, x, rest_z, rgba):
 def build_scene_xml(cfg, meshdir_abs):
     spacing = cfg["cup_spacing"]
     rest_z = cfg["cup_rest_z"]
-    slots_x = [(s - 1) * spacing for s in range(3)]
+    n_cups = int(cfg.get("n_cups", 3))
+    slots_x = [(s - (n_cups - 1) / 2) * spacing for s in range(n_cups)]
 
     if cfg["cup_color_mode"] == "same":
-        colors = [cfg["cup_color_same"]] * 3
+        colors = [cfg["cup_color_same"]] * n_cups
     else:
         colors = cfg["cup_colors_distinct"]
 
-    cups = "\n".join(_cup_body(f"cup{k}", slots_x[k], rest_z, colors[k]) for k in range(3))
+    cups = "\n".join(_cup_body(f"cup{k}", slots_x[k], rest_z, colors[k]) for k in range(n_cups))
     res = cfg["resolution"]
     br = cfg["ball_radius"]
     bz = cfg["ball_z"]
     brgba = " ".join(str(v) for v in cfg["ball_rgba"])
 
     cam_pos = cfg.get("camera_pos", [0, -0.6, 0.32])
+    cam_fovy = cfg.get("camera_fovy", 45)
     cam_xyaxes = cfg.get("camera_xyaxes", [1, 0, 0, 0, 0.5, 0.87])
     cam_pos_s = " ".join(str(v) for v in cam_pos)
     cam_xyaxes_s = " ".join(str(v) for v in cam_xyaxes)
@@ -88,7 +90,7 @@ def build_scene_xml(cfg, meshdir_abs):
            castshadow="false"/>
 
     <geom name="floor" type="plane" size="2 2 0.1" pos="0 0 0" material="floor_mat"/>
-    <camera name="head_on" pos="{cam_pos_s}" xyaxes="{cam_xyaxes_s}"/>
+    <camera name="head_on" pos="{cam_pos_s}" xyaxes="{cam_xyaxes_s}" fovy="{cam_fovy}"/>
 
     <body name="ball" pos="{slots_x[0]} 0 {bz}">
       <freejoint name="ball_free"/>

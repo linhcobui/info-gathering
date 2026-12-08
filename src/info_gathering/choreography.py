@@ -3,12 +3,13 @@ from dataclasses import dataclass
 import numpy as np
 
 
-def slot_x(slot, spacing):
-    return (slot - 1) * spacing
+def slot_x(slot, spacing, n_cups=3):
+    """x of a slot; the row of n_cups slots is centred on x = 0 (n_cups = 3 gives -spacing, 0, +spacing)"""
+    return (slot - (n_cups - 1) / 2) * spacing
 
 
-def slot_positions(spacing):
-    return np.array([slot_x(s, spacing) for s in range(3)])
+def slot_positions(spacing, n_cups=3):
+    return np.array([slot_x(s, spacing, n_cups) for s in range(n_cups)])
 
 
 @dataclass

@@ -1,0 +1,70 @@
+# Cube-drawer v3red (all-red cubes, one wood drawer): DreamerV3 world model baseline (r2dreamer, rep_loss "dreamer",
+# size12M) with sequential truncated BPTT. Small run on the RTX 3060 Ti (user, 2026-11-30).
+# Data: docs/DRAWERCUBE_DATA.md, data/drawercube_v3red_train.zarr (5,000 eps, mean ~945 frames).
+#   - 64 px frames as stored, frameskip 1, 5-D action, no proprio
+#   - 8 streams x 256-step windows, carried (detached) posterior state between windows, is_first at episode starts.
+#     Gradient horizon 256 < drawer-shut time xi (held-out median 314, 5-95 % 213-404): the state is carried forward
+#     through the hidden period, but no gradient links the loading to the reopening.
+#   - last 500 episodes held out (train 0-4,499) = the recall-eval episodes 4500-4999, as for the SD3 flow WMs
+#   - float16 autocast; 8 x 256 fits the 3060 Ti in one pass (~4.4 GB reserved, ~2.5 steps/s measured 2026-11-09)
+#
+#   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 pixi run train-wm --config-name train_drawercube_v3red_tbptt256
+defaults:
+  - model: r2dreamer
+  - _self_
+
+hydra:
+  run:
+    dir: ${logdir}
+  job:
+    chdir: false
+
+data:
+  _target_: drawercube.streams.drawercube_streams
+  zarr_path: data/drawercube_v3red_train.zarr
+  batch_size: 8                   # streams
+  window: 256
+  holdout_last: 500
+  seed: ${seed}
+  holdout_episodes: 32
+
+model:
+  name: dreamerv3
+  image_size: 64
+  carry_state: true
+  native:
+    size: size12M
+    overrides:
+      rep_loss: dreamer
+      compile: true
+      accum_steps: 1
+
+logdir: logdir/world_model/${model.name}_dcv3red_tbptt256/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+seed: 0
+device: cuda:0
+
+loader:
+  batch_size: 2
+  num_workers: 2
+
+trainer:
+  steps: 150000
+  log_every: 250
+  eval_every: 5000
+  best_metric: opt/loss
+  ckpt_every: 2500
+  resume: null
+
+periodic_eval:
+  every: 10000
+  keep_checkpoints: true          # wm_step<step>.pt every 10k (~105 MB each, ~1.6 GB total)
+  fn: null
+
+wandb:
+  project: info-gathering-wm
+  entity: null
+  group: dreamerv3_dcv3red
+  mode: online
+  tags: [drawercube, v3red, dreamerv3, baseline, tbptt256, sequential]
+
+tensorboard: true

@@ -1,0 +1,326 @@
+# OGBar v4 (user 2026-11-13): the v3 scene (ogbar_slot_v3_flat_noslip.yaml, unchanged physics / camera / bar) recorded in
+# the cube-drawer v3 format: 5,000 episodes (master seed 0; held-out = last 500 by convention), 20 fps, 64 px `rgb` =
+# exact 8x8 box mean of a 512 px render, one 512 px H.264 mp4 per episode (CRF 18), proprio, every privileged key and
+# the CoM. Policy changes vs v3: no CoM leak (a slide-in only after >= 2 probe tilt readings, gripping at the probe
+# estimate, never the true CoM: play.com_rule estimate) and slide-in pairs half as likely (p_pair 0.3).
+# Pipeline: scripts/ogbar_v4_pipeline.sh (generate -> SD3-VAE cache).
+# v3 flat pads + MuJoCo no-slip solver (user 2026-10-14: 'its sliding too much', 'within 5 cm it should hold level').
+# Flat pads, pad friction 0.7: grasps <= 6 cm from the COM hold level (<= 3.8 deg, no creep), >= 7 cm tilt 16-25 deg.
+# Without no-slip, soft contacts let the bar creep 0.5-1 deg/s at ANY pad friction (tested up to 4.0).
+# v3 with OGBench's flat gripper pads (user 2026-10-14: 'reset the gripper to be flat as in cube single', for more torsional
+# friction in the grip). Identical to ogbar_slot_v3.yaml (rod fingertips) otherwise, same seeds: compare episode by episode.
+# OGBar slot task v3: capsule bar (cylinder, hemispherical ends) and round (semicircular) end grooves; slid in sideways like v2.
+# OGBar-Single: OGBench cube-single with a 4x4x24 cm bar whose centre of mass is hidden.
+# Design: docs/OGBAR.md. Code: src/ogbar/. Generator: scripts/generate_ogbar.py (pixi run generate-ogbar).
+seed: 0
+zarr_path: data/ogbar_v4_train.zarr
+video_dir: data/ogbar_v4_train_512px          # one mp4 per episode, ep<index:05d>.mp4 (frame t = rgb[t])
+resolution: 64             # stored `rgb` (cube-drawer v3: 64 px box mean of the 512 px render)
+render_resolution: 512    # every frame rendered at 512 px -> mp4; rgb = exact 8x8 box mean
+video_crf: 18
+fps: 20                   # OGBench control rate (control_timestep 0.05 s)
+episode_length: 1000      # steps; divisible by 5 -> 200 world-model steps at frameskip 5. Play episodes are cut off here
+workers: 24
+n_episodes: 5000
+
+env:
+  pixel_camera: side_pixels     # user (2026-10-14): world-model view = side view D (from +y, looking along -y at the slot)
+  record_front: false           # user 2026-10-14: no rgb_front in the store (the world model uses the side view only)
+  pixel_transparent_arm: true   # as in OGBench visual-cube-single
+  assets_dir: null              # null -> read-only meshes in submodules/ogbench
+
+bar:
+  shape: capsule                # v3 (user): 4 cm cylinder with hemispherical ends. v1/v2: pyramid_box. was: square 4 x 4 cm prism with pyramid ends (cannot stand on an end, does not
+                                # roll). capsule: 4 cm cylinder with rounded ends. box: plain prism (stood on its ends)
+  pyramid_length: 0.02          # each end pyramid (45 deg faces); the flat part spans +-0.18 like the capsule's cylinder
+  half_length: 0.20             # 40 cm long overall (tips included)
+  half_width: 0.02              # radius (capsule) / half the 4 x 4 cm cross-section (box)
+  rgba: [0.96, 0.26, 0.33, 1.0] # OGBench cube red; both ends identical
+  # Centre xy bounds. With half-diagonal 0.1217 m the bar stays inside the walls (x 0.22-0.63, |y| < 0.38)
+  # at any yaw, and every grasp point (|s| <= 0.10) stays inside the arm workspace.
+  object_sampling_bounds: [[0.36, -0.24], [0.49, 0.24]]
+  target_sampling_bounds: [[0.36, -0.24], [0.49, 0.24]]
+  # Workspace boundary (OGBench's wall rectangle). There are no walls: once the ENTIRE bar is outside it (seen from
+  # above) the episode ends early (episode/out_of_bounds, per-frame `terminal` on the last frame).
+  boundary: [[0.17, -0.38], [0.68, 0.38]]   # 5 cm wider in x than OGBench's walls (fits a 40 cm bar)
+  success_pos_tol: 0.04
+  success_yaw_tol: null         # radians, mod pi; null = position only (OGBench parity)
+
+fence:                          # fence across the middle of the floor; the bar is carried from one side to the other
+  enabled: false                # (cradle task instead)
+  y: 0.0                        # fence centre line (image: left half y < 0, right half y > 0)
+  x_range: [0.22, 0.68]         # base end at OGBench's wall (0.17 hit the upper arm); camera end extended for 40 cm bars
+  height: 0.32                  # m (user). 30 cm: arm wrist reaches over it only beyond ~22 cm (hence 21 cm ramps)
+  thickness: 0.02
+  collision: mesh               # mesh: convex-mesh box. box: MuJoCo's capsule-box test misses a bar lying right
+                                # through this thin box, so a falling bar could end up through the fence
+  rgba: [0.55, 0.42, 0.30, 1.0]
+  spawn_margin: 0.01            # resting poses keep the whole bar this far inside its side's region
+  view_half_y: 0.38             # (superseded by view_check)
+  view_check: true              # resting poses / targets: the whole bar must project inside the 64 px image
+  view_margin_px: 1
+  ramp:                         # mini ramp along each side of the fence base (bars lodged against a tall side
+    enabled: true               # cannot be reached: the gripper housing hits its top edge)
+    width: 0.21                 # bars must rest >= 22 cm from a 30 cm fence for a clean grasp (+y side; -y: 18 cm)
+    angle_deg: 12
+    thickness: 0.01
+
+slot:                           # v3 (user, 2026-10-14): round end pockets for the capsule bar; slid in horizontally (along -y)
+  enabled: true
+  x: 0.425                      # centre; the slot runs along x (towards the camera)
+  y: -0.20                      # left of the image
+  height: 0.065                 # user 2026-10-14: lifted 5 cm (was 0.015: blocks resting on the floor). Bar underside when seated
+                                # = this; each pocket stands on a solid base, full slot depth (user: bars got stuck under posts)
+  end_wall_height: 0.03         # user: vertical end walls (outer end of each block) rising this far above the groove peak
+  end_shape: round              # v3 (user): semicircular pockets around the hemispherical tips (v1/v2: triangular grooves)
+  round_segments: 12            # convex wedge segments per semicircle
+  open_top: false               # v2 (user): full triangular grooves (top half back): the bar cannot be dropped in,
+  insert: slide                 # it must be slid in sideways (-y) at groove height, level
+  slope_length: 0.02            # v2: full-depth ledge (whole pyramid tip under the roof). 0.78 cm let a seated bar be
+                                # pulled straight up 11/12 times; at 2 cm it can only leave by sliding out along the groove
+  end_clearance: 0.0015         # v2: groove faces 1.5 mm off the pyramid faces (3 mm before). 0.75 mm halves slide-in success
+  wedge_thickness: 0.015        # material above / below the groove
+  back_thickness: 0.02          # material behind the groove apex
+  stop_thickness: 0.01          # back stop on the -y side of each groove (the bar slides in along -y)
+  entry_extend: 0.073           # blocks reach this far past the bar's +y side (entry side); user: block width 2x (6.3 -> 12.6 cm)
+  post_half_size: 0.01
+  rgba: [0.55, 0.42, 0.30, 1.0]
+  clear_half_width: 0.12        # floor poses keep the whole bar this far (in y) right of the slot line
+  spawn_margin: 0.01
+  view_half_y: 0.38
+  view_check: true
+  view_margin_px: 1
+
+cradle:                         # elevated V cradle ("hot-dog holder") across the middle; the bar is placed into it
+  enabled: false               # (slot task instead)
+  x: 0.425                      # centre of the cradle; its axis runs along x
+  y: 0.0
+  length: 0.02                  # user: a short 2 cm 'hot dog' support; the bar balances only with its COM over it
+  shape: flat                   # user: a flat rectangle on the post. v: two plates sloped up from the apex line
+  max_rest_tilt_deg: 10        # flat: success = resting on the top only (not leaning on the pillar) and this level
+  flat_half_width: 0.015        # flat: 3 cm wide (y); closed fingertip rods sit ~3 cm either side of the bar axis
+  apex_z: 0.27                  # user: 'a bit' higher than 25 cm (>= 28 cm the bar starts catching the support)
+  slope_deg: 20                 # each plate rises at this angle from the apex
+  plate_half_width: 0.027       # each plate reaches 2.7 cm sideways: the fingers (at ~3 cm) pass outside its edges
+  thickness: 0.006
+  post_half_length: 0.01        # no longer than the cradle (else the post is a wider support)
+  post_half_width: 0.010
+  rgba: [0.55, 0.42, 0.30, 1.0]
+  clear_half_width: 0.08        # floor poses keep the whole bar this far (in y) from the cradle line
+  ramp:                         # mini ramp on each side of the cradle post (user: "add the ramp back in"); same as
+    enabled: false              # the fence's. A bar resting nearer than ~22 cm (+y) / ~14 cm (-y) to the cradle line
+    width: 0.21                 # cannot be grasped: the UR5e wrist (wrist_1) hits the cradle top
+    angle_deg: 12
+    thickness: 0.01
+    x_range: [0.22, 0.68]       # the fence's extent
+  spawn_margin: 0.01
+  view_half_y: 0.38
+  view_check: true
+  view_margin_px: 1
+
+platform:                       # raised board over the left half of the floor (image-left = world -y)
+  enabled: false
+  height: 0.20                  # m; far grasps hang tilted and catch its edge while carried over (grip point max 0.35 m)
+  x_range: [0.22, 0.63]         # wall to wall
+  y_range: [-0.38, 0.0]
+  rgba: [0.55, 0.42, 0.30, 1.0] # wood brown
+  # Bar centre bounds. Half-diagonal 0.1217 m keeps the whole bar (any yaw) off the platform edge (y = 0).
+  ramp:                         # gentle ramp along the board's open side: bars resting against the side roll back out
+    enabled: true
+    width: 0.08                 # m from the board side. A bar centre < 7 cm from a 20 cm board cannot be grasped
+    angle_deg: 12               # rolls a capsule (needs > 8.5 deg with 0.003 rolling friction); 1.7 cm high at the wall
+    thickness: 0.01
+  floor_bounds: [[0.36, 0.205], [0.49, 0.245]]     # start (and 'return' targets) on the floor, clear of the ramp
+  platform_bounds: [[0.36, -0.24], [0.49, -0.13]]  # targets on the platform
+  alternate: true               # after placing on the platform, the next target is back on the floor
+
+mass:
+  total_mass: 0.20              # kg; W_L + W_R always (user: 2x)
+  w_min: 0.030                  # kg; v3 (user: bring the mass difference down): each end mass 30-170 g, c within +-12.6 cm.
+                                # 190/10 g could only be slid in 12-38% of the time even with a perfect COM grasp (vs 75-100% for 30-170 g)
+  offset_d: 0.18                # m; point masses at local x = -d (W_L) and +d (W_R)
+  ball_radius: 0.01             # m; each point mass is a solid ball this size (positive inertia)
+  split: uniform                # uniform: W_R ~ U[w_min, total_mass - w_min]; discrete: W_R ~ choice(w_right_values)
+  w_right_values: [0.01, 0.055, 0.10, 0.145, 0.19]
+
+physics:
+  # Bar against floor / board / walls. condim 6 adds rolling resistance (third friction value, metres): MuJoCo's
+  # default is ~0, so a released capsule rolled forever and settled success on the board was ~5 %.
+  bar_condim: 6
+  walls: false                  # OGBench's invisible workspace walls (collide with the bar only). Off: tried again 2026-10-14
+                                # (at bar.boundary): a HELD bar's far end (~25 cm from the grip) hit them in 13-16 of 16
+                                # episodes, up to 440 frames, stopping it mid-air against nothing visible
+  walls_at_boundary: true       # (walls on only) put them on the bar.boundary rectangle instead of OGBench's x 0.22-0.63
+  noslip_iterations: 10         # user 2026-10-14: no-slip solver pass, stops grip creep (null/0 = off, as in the other v3 configs)
+  ik_tilt_ki: 1.0               # closed-loop gripper verticality: integral tilt correction on the IK target (0 = off; the
+                                # wrist otherwise sags ~0.4-0.8 deg, biasing in-hand slide/tilt towards one side of the gripper)
+  bar_sliding_friction: 0.7     # user: bar's own sliding friction (bar-floor / bar-slot contacts); scene stays at sliding_friction
+  sliding_friction: 0.4         # sliding friction for every geom except the gripper's fingers (null = per-geom values)
+  keep_finger_friction: true    # fingers keep their own friction (fingertip rods 0.7); grip on the bar unchanged
+  disable_midphase: true        # MuJoCo's midphase dropped bar-fence contacts (bar lay through the fence)
+  wall_friction: null           # (walls on only) tried 0.05 (slippery) for bars held in board corners: no clear gain
+  bar_friction: [1.0, 0.005, 0.003]
+  # Pads have priority=1, so these decide the pad-bar contact.
+  # Phase 0 sweep (figures/ogbar_physics_sweep.png): OGBench's flat 'box' pads hold the 80 g bar almost rigidly
+  # (tilt <= 3 deg at any torque), so the hidden mass barely shows. 'point' pads with torsional friction 0.0005
+  # let the bar swing towards its heavy side, more for a longer lever arm.
+  # Capsule bar: 'point' spheres touch the round bar below its axis and pop it out (45 % of grasps missed);
+  # 'rod' (vertical fingertip rods) always push horizontally: 97-100 % of grasps hold (platform_rod.json).
+  pad_contact: box              # flat OGBench pads (user 2026-10-14; ogbar_slot_v3.yaml: rod). box: OGBench flat pads; point: one sphere per pad; rod: one vertical rod per pad
+  pad_point_radius: 0.010       # point mode: sphere radius. 10 mm stands 6 mm proud of the pad so only the spheres
+                                # touch the bar (6 mm let the finger links squeeze it too; 14 mm loses the grasp)
+  pad_rod_half_length: 0.012    # rod mode: half-length of the vertical fingertip rod (plus its rounded ends)
+  pad_point_solref: 0.02        # point mode: contact time constant (s); larger = softer. 0.004 (OGBench pads)
+                                # makes the stiff spheres squirt the bar upwards out of the grasp
+  pad_condim: 4                 # 4+ adds torsional friction about the closing axis (needed in point mode)
+  pad_sliding_friction: null    # null keeps OGBench's 0.7 / 0.6
+  pad_torsional_friction: 0.005 # m (user: raised for the slot task; 0.001 halved good grasps, 0.003 let COM grasps pivot); soft-fingertip twist friction. With the elliptic cone, twist and sliding
+                                # friction share one budget per contact: a large twist (grasp far from the centre
+                                # of mass) starts a pivot that eats the friction holding the bar up, so it can
+                                # slide out naturally (figures/ogbar_drop_curves.png)
+  pad_rolling_friction: 0.0001
+  gripper_forcerange: 0.75      # null keeps OGBench's 5. Capsule + rod pads + 10 cm board, first pickup onto the
+                                # board: success 71/44/23/22 % at 0-4/4-8/8-12/12-20 cm from the centre of mass
+                                # (1.0: 78/71/23/15 %; 0.5: 57/27/17/0 %; data/ogbar_sweep/platform_rod.json)
+
+grasp:
+  distribution: uniform         # uniform: s ~ U[-s_max, s_max]; normal: N(0, sigma) clipped to +-s_max
+  s_max: 0.18
+  sigma: 0.04
+  yaw_offset: 0.0               # effector yaw minus bar yaw at grasp; 0 closes the fingers across the bar
+
+oracle:
+  min_norm: 0.4
+  precise_grasp_axis_tol: 0.0015  # close only once the gripper is within 1.5 mm (along the bar) of the chosen grasp point,
+                                # with a fine proportional approach (no hidden info). Without it the >= 2 cm min-norm steps
+                                # bounce the gripper +-2 cm above a SEATED bar: 7/7 first slide-out grasps missed (0/8 with it)
+  gain_pos: 5.0
+  gain_yaw: 3.0
+  max_subtask_steps: 600        # give up on a sub-task and pick a new target after this many steps
+  slip_patience: 5              # carrying, bar out of the pads this many steps -> 'slipped', new attempt
+  yaw_tol_descend: 0.3          # rad; descend towards the bar only within this yaw error
+  yaw_tol_grasp: 0.1            # rad; close the gripper only within this yaw error
+  grasp_confirm: 3              # steps of a stable two-pad grasp before lifting
+  place_max_tilt_deg: 20        # over the target with the bar touching the table: release once tilt is below this
+  place_stall_steps: 30         # ... or after this many steps of table contact
+  place_require_level: false    # short cradle: release only once level (tilt < place_level_deg), even at the target
+  place_level_deg: 2
+  upright_deg: 60               # |tilt| above this and not held = standing on end -> topple it (phase 10)
+  topple_done_deg: 25           # ... and keep pushing until |tilt| is below this
+  topple_below_top: 0.05        # push this far below the bar's top end
+  topple_min_z: 0.06            # never push lower than this
+  topple_standoff: 0.06         # start this far outside the top
+  topple_push: 0.15             # push this far past it (re-aimed every step as the bar tips)
+  s_reach_tries: 20             # redraw s until the grasp point is inside the arm workspace
+  approach_patience: 70         # approaching this long without a grasp (bar lodged against the board / a wall):
+  nudge_press: 0.005            #   press this far into the bar's top ...
+  nudge_dist: 0.08              #   ... and drag the fingertips this far sideways to roll it free (phase 11)
+  topple_patience: 80           # toppling this long without the bar tipping: push from a side rotated 90 deg
+  release_rate: 0.15            # gripper opening per step when letting go (OGBench snaps open at 1.0)
+  retreat_clearance: 0.12       # final retreat pose at least this far above the surface the bar was placed on
+  slot_clear_z: 0.08            # slot: carry the bar centre this far above its seat (clears the 3 cm end walls)
+  slot_xy_tol: 0.004            # slot: start lowering once the bar centre is within this of the slot centre ...
+  slot_yaw_tol_deg: 1.5         # ... and lined up within this
+  slot_z_tol: 0.004             # slot: 'down' = bar centre within this above its seat
+  slot_release_tilt_deg: 2.0    # slot: let go only below this tilt
+  slot_descend_step: 0.004      # slot: lower at most this far per step (m), as a commanded error
+  slot_max_action: 0.3          # slot: carry speed cap (fraction of the max step); a fast lift jolts the bar into a pivot
+  slot_lift_action: 0.15        # slot: slower straight-up lift
+  slot_stage_dy: 0.125          # slide: staging pose this far +y of the slot (bar clear of the 12.6 cm blocks)
+  slot_setdown: false           # user 2026-10-14: no set-down on the floor + regrip before the slide-in: carry straight to
+                                # groove height in front of the slot, wait (<= slot_level_wait_max steps) to hang level, slide
+  slot_level_wait_max: 30
+  slot_level_deg: 2.0           # slide: start sliding only once the bar is this level ... (user 2026-10-14: loosened from
+                                # 1.0, which kept lopsided bars waiting up to 180 steps; seated 30/32 vs 28/32 at 1.0)
+  slot_settle_steps: 5          # ... for this many steps in a row
+  slot_slide_step: 0.006        # slide: advance at most this far per step (commanded error; ~2 mm/step actual)
+  slot_seated_grasp_s_max: 0.14 # grasping a SEATED bar: keep |s| <= this (at +-16 cm the fingers jam against the end blocks)
+  slot_stall_steps: 25          # slide: no progress (< 0.5 mm) for this long = jammed
+  slot_gain: 30.0               # slot: proportional gain on the bar-pose error (no min-norm)
+  empty_transit_ceiling: true   # empty gripper travels (approach, retreat, to nudge/topple start) at the 0.35 m ceiling
+  fence_z_tol: 0.02             # carrying: start across once within this of the 0.35 m grip-point ceiling
+  fence_z_tol_empty: 0.002      # empty gripper: cross only once at the ceiling (35 cm)
+  grasp_patience: 20            # grasping this many steps without a two-pad grasp -> 'missed', new attempt
+  miss_opening: 0.8             # gripper closure (OGBench 'gripper_opening': 0 open, 1 closed) above this with
+                                # no bar between the pads = closed on nothing -> 'missed' immediately
+
+play:                           # play episodes (src/ogbar/play.py) instead of the pick-and-place loop
+  enabled: true
+  n_probe_max: 4                # per plan: 0-4 probes (user 2026-10-14: more probes; was 0-3), an in/out pair, a smash, free moves
+  p_pair: 0.3                   # user 2026-11-13 (v3: 0.6)
+  com_rule: estimate            # user 2026-11-13: slide-in only after >= 2 probe tilt readings, grip at their estimate (v3: legacy = true CoM when < 2 probes)
+  p_smash: 0.5
+  n_free_max: 3
+  p_free: 0.25                  # user 2026-10-14: free moves half as common: count ~ Binomial(n_free_max, p_free), mean 0.75 (was 1.5)
+  push_dz: 0.007                # user 2026-10-14: slide-out / clear pushes ~5 mm lower (fingertips ~7 mm below the bar's axis;
+                                # 0.012 = at the axis): second passes 10/36 -> 1/36, median slide-out 117 -> 78 steps
+  free_max_action: 0.25         # user 2026-10-14: free moves carry the bar as slowly as probes lift it (OGBench's carry: ~2 cm/step)
+  lift_range: [0.10, 0.25]      # probe lift height (m)
+
+noise:
+  noise_max: 0.1                # per-episode xi ~ U(0, noise_max); action noise N(0, xi * scale)
+  # Per-dimension scale (dx, dy, dz, dyaw, gripper). OGBench uses gripper 10; with the weak grip that keeps
+  # half-opening the fingers and drops the bar wherever it was grasped, drowning the centre-of-mass signal.
+  scale: [1, 1, 1, 3, 1]
+  p_random_action: 0.0
+
+health:
+  max_speed: 5.0                # m/s; faster bar = numerical blow-up -> reject episode
+  min_z: -0.01                  # bar below the table -> reject
+  max_upright_steps: 300        # bar standing on end (|tilt| > 60 deg, not grasped) this long -> reject
+                                # (the oracle topples standing bars, so this only catches failed recoveries)
+  max_retries: 20
+
+debug:
+  n_episodes: 0                 # no debug videos (the 512 px mp4s are the videos); first N episodes of a run also get a debug video
+  resolution: 256
+  camera: front_pixels          # same viewpoint as the observation, at higher resolution
+  bar_alpha: 0.3
+  target_rgba: [0.85, 0.85, 0.85, 0.25]   # target ghost drawn grey in debug renders only
+  mass_ball_max_radius: 0.019   # just under the bar's 2 cm half-width
+  mass_ball_min_radius: 0.002
+
+verify:                         # --verify: 5 fixed splits covering c = -16.2, -8.1, 0, +8.1, +16.2 cm
+  zarr_path: data/ogbar_verify.zarr
+  video_dir: data/videos_ogbar_verify
+  w_right_values: [0.01, 0.055, 0.10, 0.145, 0.19]
+
+sweep:                          # Phase 0 physics sweep (pixi run ogbar-sweep)
+  w_right_values: [0.01, 0.055, 0.10, 0.145, 0.19]
+  s_values: [-0.10, -0.05, 0.0, 0.05, 0.10]
+  max_grasp_steps: 150
+  lift_z: 0.30                  # high enough that a bar hanging from one end clears the table
+  lift_steps: 30
+  hold_steps: 40                # 2 s
+  settle_steps: 10
+  video_cell: [0.08, -0.10]     # W_R, s: worst-case lever arm (20 cm)
+  out_json: data/ogbar_sweep/sweep.json
+  out_fig: figures/ogbar_physics_sweep.png
+  video_dir: data/ogbar_sweep
+  regimes:                      # overrides of the `physics` block (the rest comes from the default `physics`)
+    box_ogbench: {pad_contact: box, pad_condim: 3, pad_torsional_friction: 0.005, gripper_forcerange: 5.0}
+    point_default: {}
+    point_tau0.0002: {pad_torsional_friction: 0.0002}
+    point_tau0.001: {pad_torsional_friction: 0.001}
+
+drop:                           # natural drop curves (pixi run ogbar-sweep --drop): P(drop | |s - c|) per setting
+  n_trials: 80
+  max_steps: 300
+  lever_bins_cm: [0, 2, 4, 6, 8, 10, 12, 15, 20, 35]
+  out_json: data/ogbar_sweep/drop.json
+  settle_steps: 60              # --platform: success is also scored this long after release (capsules can roll)
+  n_platform_trials: 300        # --platform: per condition (clean, noisy)
+  platform_out_json: data/ogbar_sweep/platform.json
+  settings:                     # overrides of the `physics` block
+    box_F1: {pad_contact: box, pad_condim: 3, gripper_forcerange: 1.0}
+    box_F0.5: {pad_contact: box, pad_condim: 3, gripper_forcerange: 0.5}
+    point_F2_tau.001_mu.7: {gripper_forcerange: 2.0, pad_torsional_friction: 0.001}
+    point_F1_tau.001_mu.7: {gripper_forcerange: 1.0, pad_torsional_friction: 0.001}
+    point_F0.5_tau.001_mu.7: {gripper_forcerange: 0.5, pad_torsional_friction: 0.001}
+    point_F2_tau.003_mu.7: {gripper_forcerange: 2.0, pad_torsional_friction: 0.003}
+    point_F1_tau.003_mu.7: {gripper_forcerange: 1.0, pad_torsional_friction: 0.003}
+    point_F0.5_tau.003_mu.7: {gripper_forcerange: 0.5, pad_torsional_friction: 0.003}
+    point_F2_tau.003_mu.4: {gripper_forcerange: 2.0, pad_torsional_friction: 0.003, pad_sliding_friction: 0.4}
+    point_F1_tau.003_mu.4: {gripper_forcerange: 1.0, pad_torsional_friction: 0.003, pad_sliding_friction: 0.4}
+    point_F2_tau.006_mu.4: {gripper_forcerange: 2.0, pad_torsional_friction: 0.006, pad_sliding_friction: 0.4}
+    point_F1_tau.006_mu.4: {gripper_forcerange: 1.0, pad_torsional_friction: 0.006, pad_sliding_friction: 0.4}

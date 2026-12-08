@@ -1,0 +1,422 @@
+% Method only: carried bottleneck memory b with min I(B; H), batch-mixture (leave-one-out) estimator.
+% Shell game 0-4 (train04s). Runs: stage 0 sg04s_smt_reward_unif0p1_s0; stage 1 smtdec_b8_beta0.001;
+% stage 2 smtdec_b8_infomix; stage 3 bpost_infomix_b8_s0; stage 4 sg04s_sd3fm_pbinfomix_s0.
+% Code: scripts/train_smt_sd3.py + src/world_model/models/smt_sd3/model.py (stage 0),
+% scripts/ball_bottleneck_smtdec_sg.py (stage 1), scripts/ball_bottleneck_upd_sg.py --penalty mix (stage 2),
+% scripts/ball_post_updater_sg.py (stage 3), scripts/binfo_wm_chain.sh + scripts/train_sd3fm.py --memory-key (stage 4).
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=*}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\KL}{\mathrm{KL}}
+\newcommand{\BCE}{\mathrm{BCE}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Ihat}{\hat{I}_{\mathrm{batch}}}
+\newcommand{\run}[1]{\texttt{#1}}
+
+\title{Carried Minimal-Information Memory:\\Method (batch-mixture estimator of $I(B;H)$)}
+\date{}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\section{Setting and notation}
+\label{sec:setting}
+
+\paragraph{Episodes.} Three identical cups, one ball, fixed camera, $64\times64$ RGB frames. Each episode $e$ has
+$L_e \le 76$ frames, indexed $t = 0,\dots,L_e-1$, and the phases settle, start lift, $n$ swaps of two cups (6 frames
+each, no-op actions), and 1--3 single-cup end lifts. The training store has 7{,}200 episodes with 0--4 swaps.
+Episodes $0$--$6{,}699$ are the \emph{training episodes}; episodes $6{,}700$--$7{,}199$ are the \emph{monitor episodes}.
+No stage uses the ball's position as an input or a target.
+
+\paragraph{Symbols.}
+\begin{itemize}
+  \item $x_t \in \R^{16\times 8\times 8}$: frame $t$ encoded once by the frozen SD3 VAE,
+  $x_t = 1.5305\,(\mathrm{mode}(\mathrm{VAE}(\text{frame}_t)) - 0.0609)$. Stages 0--2 use the per-channel standardised
+  and flattened version $\tilde x_t = (x_t - m_c)/s_c \in \R^{1024}$, where $m_c, s_c$ are the mean and standard
+  deviation of latent channel $c$ over the training store.
+  \item $a_t \in \{0,1\}^3$: action taken \emph{at} frame $t$, one lift bit per cup position; it produces $x_{t+1}$.
+  $a_{-1} := 0$.
+  \item $r_t \in \{0,1\}$: reward of frame $t$, $1$ iff the ball is visible.
+  \item $H_t = (x_0,\dots,x_t,\ a_0,\dots,a_{t-1})$: the \emph{history} up to frame $t$.
+  \item \emph{Anchor}: a pair (episode $e$, frame $t$) with $0 \le t \le L_e-2$, so at least one future frame exists.
+  A batch of anchors is drawn uniformly over all anchors of the allowed episodes (so longer episodes contribute more).
+  \item \emph{Reveal frame}: frame $s+1$ such that a lift starts at frame $s$, i.e.\ $a_s \neq 0$ and $a_{s-1} = 0$.
+  At frame $s$ the cup is still down, so $r_{s+1}$ can only be predicted from memory.
+  \item $\N(b;\mu,\mathrm{diag}\,\sigma^2)$: Gaussian density of $b$ with mean $\mu$ and per-dimension variances
+  $\sigma^2$. $\BCE(\ell, r) = -r\log \mathrm{sigmoid}(\ell) - (1-r)\log(1-\mathrm{sigmoid}(\ell))$ for a logit $\ell$.
+  \item $\mathrm{RMSNorm}(v) = v / \sqrt{\tfrac{1}{d}\sum_k v_k^2}$ (no learned gain), so $\lVert \mathrm{RMSNorm}(v)\rVert = \sqrt d$.
+\end{itemize}
+
+\paragraph{Overview.} Five stages, each training one part with everything before it frozen:
+\begin{center}
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+Stage & Trains & Output \\
+\midrule
+0 & teacher, future decoder, reward head, posterior & $z_t \in \R^{512}$, a memory of $H_t$ that predicts the future \\
+1 & bottleneck encoder $q_\phi$, lift-back map $u_\psi$ & 8-d Gaussian code $B_t$ of $z_t$, read by the frozen decoder \\
+2 & $q_\phi$, $u_\psi$ & the same code with $I(B;H)$ minimised; target $b^*_t = \mu_\phi(z_t)$ \\
+3 & updater $f_\theta$, frame encoder $e_\theta$ & carried memory $b_t \in \R^8$, computed frame by frame \\
+4 & world model $G_\vartheta$ (with AdaLN memory layers) & imagined future frames given context and $b_t$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+
+% =====================================================================================================================
+\section{Stage 0: a future-predictive memory $z_t$}
+\label{sec:stage0}
+
+\paragraph{Teacher.} A bidirectional transformer $T_\omega$ (8 layers, width 512, 8 heads, rotary positions, RMSNorm
+pre-norm) reads the frames $0..t$ of one episode. Token $s$ is
+$W_x \tilde x_s + W_a a_{s-1}$ (each frame together with the action that produced it). The sequence is left-padded to
+76 tokens, the padding is masked out of attention, and one learned register token is appended (never masked). The
+memory is the register's output:
+\begin{equation}
+z_t = \mathrm{RMSNorm}\big(T_\omega(\tilde x_{0:t},\, a_{-1:t-1})_{\text{register}}\big) \in \R^{512}.
+\end{equation}
+Because $z_t$ is a deterministic function of $H_t$ only, it is causal: it never sees a frame after $t$.
+
+\paragraph{Future decoder and reward head.} A causal transformer $D_\omega$ (4 layers, width 512, 8 heads, rotary)
+reads the sequence $[\,z_t;\ c_0;\ c_1;\ \dots;\ c_{75}\,]$ with step tokens
+$c_j = \mathrm{MLP}([\tilde x_{t+j};\ a_{t+j}])$ (Linear $1027\to512$, SiLU, Linear $512\to512$). Its output $o_j$ at
+step token $c_j$ has seen $z_t$ and the true frames and actions of $t..t+j$ only (teacher forcing). Two linear read-outs
+of the same $o_j$ give
+\begin{equation}
+\hat x_{t+j+1} = W_o\, o_j \in \R^{1024}, \qquad \hat\ell_{t+j+1} = w_r^\top o_j \in \R \ \ \text{(reward logit)}.
+\end{equation}
+A prediction is \emph{valid} iff $t+j+1 \le L_e - 1$; let $N_t = L_e - 1 - t$ be the number of valid future frames.
+Step tokens past the episode end exist only as padding; since $D_\omega$ is causal they cannot reach a valid output.
+
+\paragraph{Posterior.} A transformer $P_\omega$ (8 layers, width 512) reads two tokens,
+$[\,z_t;\ W_p[\tilde x_{t+1};\ a_t]\,]$, and predicts the next memory,
+$\hat z_{t+1} = \mathrm{RMSNorm}(P_\omega(\cdot)_0)$.
+
+\paragraph{Loss.} For a batch of anchors $(e_i, t_i)$, with $z_{t+1}$ from the teacher on frames $0..t+1$:
+\begin{align}
+\mathcal L_{\text{obs}} &= \tfrac1{|\mathcal B|}\textstyle\sum_i \tfrac1{N_{t_i}} \sum_{j\,\text{valid}}
+   \tfrac1{1024}\lVert \hat x_{t_i+j+1} - \tilde x_{t_i+j+1}\rVert^2, \\
+\mathcal L_{\text{rew}} &= \tfrac1{|\mathcal B|}\textstyle\sum_i \tfrac1{N_{t_i}} \sum_{j\,\text{valid}}
+   \BCE(\hat\ell_{t_i+j+1},\, r_{t_i+j+1}), \\
+\mathcal L_{\text{post}} &= \tfrac1{|\mathcal B|}\textstyle\sum_i \tfrac1{512}\lVert \hat z_{t_i+1} - z_{t_i+1}\rVert^2, \\
+\mathcal L_{\text{unif}} &= \log \operatorname{mean}_{i\neq j} \exp\!\big(-2\,\lVert \bar z_i - \bar z_j\rVert^2\big),
+   \qquad \bar z_i = z_{t_i}/\lVert z_{t_i}\rVert, \\
+\mathcal L_0 &= \mathcal L_{\text{obs}} + \mathcal L_{\text{rew}} + \mathcal L_{\text{post}} + 0.1\,\mathcal L_{\text{unif}}.
+\end{align}
+$\mathcal L_{\text{unif}}$ spreads the memories of a batch over the sphere and prevents all anchors from sharing one $z$
+(it is computed on up to 512 anchors). The target $z_{t+1}$ in $\mathcal L_{\text{post}}$ is not detached, so
+$\mathcal L_{\text{post}}$ trains the teacher as well as the posterior.
+
+\paragraph{Training.} All 7{,}200 episodes (418{,}668 anchors), 20{,}000 steps, batch 128 anchors, AdamW (learning
+rate $3\times10^{-4}$, 500 warm-up steps, weight decay 0.01), gradient-norm clip 1.0, bf16; 65.4M parameters. Run
+\run{sg04s\_smt\_reward\_unif0p1\_s0}. Afterwards $z_t$ is computed once for every frame of every store and cached; the
+teacher, decoder and reward head are frozen from here on. The posterior $P_\omega$ is not used later.
+
+% =====================================================================================================================
+\section{Stage 1: an 8-d stochastic bottleneck read by the frozen decoder}
+\label{sec:stage1}
+
+\paragraph{Bottleneck.} An encoder $q_\phi$ maps $z_t$ to a diagonal Gaussian over $\R^8$:
+\begin{equation}
+(\mu_\phi(z_t),\ \log\sigma^2_\phi(z_t)) = \mathrm{Lin}_{512\to16}\big(\mathrm{GELU}(\mathrm{Lin}_{512\to512}(\mathrm{LayerNorm}(z_t)))\big),
+\end{equation}
+with $\log\sigma^2_\phi$ clamped to $[-8, 4]$, and
+\begin{equation}
+q_\phi(b \mid z_t) = \N\big(b;\ \mu_\phi(z_t),\ \mathrm{diag}\,\sigma_\phi^2(z_t)\big), \qquad
+B_t = \mu_\phi(z_t) + \sigma_\phi(z_t)\odot\epsilon,\quad \epsilon\sim\N(0, I_8).
+\end{equation}
+A lift-back map $u_\psi$ (Linear $8\to512$, GELU, Linear $512\to512$, GELU, Linear $512\to512$) turns the sample into a
+512-d vector that \emph{replaces} $z_t$ as the first token of the frozen stage-0 decoder $D_\omega$. The decoder still
+receives the true current and future frames and actions as in stage 0; only its memory token changes. We write
+$\mathcal L_{\text{obs}}(u_\psi(B_t))$ and $\mathcal L_{\text{rew}}(u_\psi(B_t))$ for the stage-0 losses computed with
+that token.
+
+\paragraph{Why the decoder is frozen.} $D_\omega$ was trained with the full $z_t$ and has already learned to follow
+the cups through the future swap frames it is shown. Given the ball's cup at frame $t$, it can therefore predict every
+later reward. The bottleneck only has to supply what the frames at and after $t$ do not show.
+
+\paragraph{Loss.}
+\begin{multline}
+\mathcal L_1 = \mathcal L_{\text{obs}}(u_\psi(B_t)) + \mathcal L_{\text{rew}}(u_\psi(B_t)) \\
+  + \beta_s\, \tfrac1{|\mathcal B|}\textstyle\sum_i \KL\big(q_\phi(\cdot\mid z_{t_i})\,\Vert\,\N(0,I_8)\big),
+\end{multline}
+with
+\begin{equation}
+\KL\big(\N(\mu,\mathrm{diag}\,\sigma^2)\,\Vert\,\N(0,I)\big) = \tfrac12\textstyle\sum_{k=1}^8(\mu_k^2+\sigma_k^2-1-\log\sigma_k^2)
+\end{equation}
+in nats, and $\beta_s = 0.001\cdot\min(1, s/2400)$ at step $s$ (linear warm-up over the first 30\% of training, so that
+the decoder does not learn to ignore the code before the code carries anything).
+
+\paragraph{Training.} Only $\phi$ and $\psi$ train. Training episodes only, 8{,}000 steps, batch 48 anchors, AdamW
+(learning rate $10^{-3}$, weight decay 0.01), clip 1.0, bf16 autocast (the KL in fp32). Output:
+\run{smtdec\_b8\_beta0.001}.
+
+% =====================================================================================================================
+\section{Stage 2: minimise $I(B;H)$ with a batch-mixture estimate}
+\label{sec:stage2}
+
+\subsection{Goal}
+
+In order of priority: (1) $B_t$ predicts the future frames and rewards through the frozen decoder; (2) $B_t$ is
+compressed by the KL term; (3) $B_t$ keeps as little information as possible about the history $H_t$, i.e.\ minimise
+$I(B;H)$.
+
+\paragraph{$I(B;H) = I(B;Z)$.} $Z_t$ is a deterministic function of $H_t$, and $B_t$ is sampled from
+$q_\phi(\cdot\mid Z_t)$, so $H \to Z \to B$ is a Markov chain. The data-processing inequality gives
+$I(B;H) \le I(B;Z)$, and $I(B;Z)\le I(B;H)$ because $Z$ is a function of $H$. Hence $I(B;H) = I(B;Z)$, and every
+estimate below is written with $z$.
+
+\paragraph{Why the KL term is not $I(B;H)$.} Let $\bar q(b) = \E_{z}[q_\phi(b\mid z)]$ be the aggregate posterior
+(the distribution of codes over the data). Averaged over the data,
+\begin{equation}
+\E_z\big[\KL(q_\phi(\cdot\mid z)\,\Vert\,\N(0,I))\big] = I(B;Z) + \KL\big(\bar q\,\Vert\,\N(0,I)\big).
+\end{equation}
+The second term charges for the \emph{shape} of the code distribution: a code with one cluster per cup is penalised for
+not being a single standard Gaussian, even if it holds no more information. A direct estimate of $I(B;Z)$ charges only
+for information.
+
+\subsection{The batch-mixture (leave-one-out) estimate}
+
+For a batch of $B_{\text{sz}}$ anchors with memories $z_1,\dots,z_{B_{\text{sz}}}$, posterior parameters
+$\mu_j = \mu_\phi(z_j)$, $\sigma_j = \sigma_\phi(z_j)$, and one reparameterised sample $b_i = \mu_i + \sigma_i \odot
+\epsilon_i$ per anchor, compute all pairwise log densities
+\begin{equation}
+\ell_{ij} = \log q_\phi(b_i \mid z_j)
+ = -\tfrac12 \sum_{k=1}^{8}\Big[\frac{(b_{ik}-\mu_{jk})^2}{\sigma_{jk}^2} + \log\sigma_{jk}^2 + \log 2\pi\Big].
+\end{equation}
+The other anchors' posteriors stand in for $\bar q$, and
+\begin{equation}
+\Ihat = \frac1{B_{\text{sz}}}\sum_{i=1}^{B_{\text{sz}}}\Big[\ \ell_{ii}\ -\ \log\frac{1}{B_{\text{sz}}-1}\sum_{j\neq i} e^{\ell_{ij}}\ \Big],
+\end{equation}
+evaluated with a log-sum-exp over $j \neq i$. Training uses $B_{\text{sz}} = 48$, the training batch.
+
+\paragraph{Properties.}
+\begin{itemize}
+  \item \emph{Upper bound in expectation.} For fixed $i$, the $z_j$ with $j\neq i$ are other anchors drawn from the
+  data, so $\E\big[\tfrac1{B_{\text{sz}}-1}\sum_{j\neq i} q_\phi(b_i\mid z_j)\big] = \bar q(b_i)$. By Jensen's
+  inequality $\E[\log(\cdot)] \le \log \bar q(b_i)$, so $\E[\Ihat] \ge \E[\log q_\phi(b\mid z) - \log\bar q(b)] = I(B;Z)$.
+  The gap shrinks as the batch grows. (This is the leave-one-out upper bound; including $j = i$ in the sum would instead
+  give a lower bound capped at $\log B_{\text{sz}}$.)
+  \item \emph{What it rewards.} $\Ihat$ falls when each sample $b_i$ is about as likely under the other anchors'
+  posteriors as under its own, i.e.\ when posteriors of different histories overlap. Several well-separated clusters
+  of codes are not penalised for their shape, only for how many distinguishable histories they separate.
+  \item \emph{Gradients} flow through the sample $b_i$ (reparameterisation) and through $\mu_j, \sigma_j$ of every
+  anchor in the batch, into $\phi$ only ($u_\psi$ does not enter $\Ihat$).
+\end{itemize}
+
+\subsection{Objective}
+
+Starting from the stage-1 $(\phi, \psi)$:
+\begin{multline}
+\mathcal L_2(\lambda) = \mathcal L_{\text{obs}}(u_\psi(B_t)) + 10\,\mathcal L_{\text{rew}}(u_\psi(B_t)) \\
+ + 0.001\,\tfrac1{|\mathcal B|}\textstyle\sum_i \KL\big(q_\phi(\cdot\mid z_{t_i})\Vert\N(0,I)\big) + \lambda\,\Ihat .
+\end{multline}
+The reward weight 10 makes the reward the quantity to protect. $\beta = 0.001$ is constant here (no warm-up). Only
+$\phi$ and $\psi$ train; the decoder and reward head stay frozen.
+
+\subsection{Choosing $\lambda$: geometric ramp at a constant learning rate}
+
+$\lambda$ is set by raising it until the reward prediction degrades, which approximates
+\begin{equation}
+\min_{\phi,\psi}\ I(B;H) \quad \text{subject to the reward losses staying at their } \lambda = 0 \text{ level}.
+\end{equation}
+The learning rate is constant ($3\times10^{-4}$, AdamW, weight decay 0.01, clip 1.0, fresh optimiser at the start; its
+state is carried across stages), so any change in the losses is caused by $\lambda$, not by the optimiser schedule.
+
+\paragraph{Held-out monitor.} 3{,}072 fixed anchors drawn once from the monitor episodes. They are evaluated in
+batches of 96 with the posterior mean as the code ($u_\psi(\mu_\phi(z_t))$, no noise). Two losses are \emph{watched}:
+\begin{itemize}
+  \item $\mathcal L_{\text{rew}}$, the reward cross-entropy over all valid future frames;
+  \item $\mathcal L_{\text{rev}}$, the reward cross-entropy over reveal frames only (summed over the reveal frames of all
+  anchors and divided by their number). These are the frames where the reward depends on memory.
+\end{itemize}
+$\Ihat$ on the monitor anchors is computed per batch of 96 with one fresh sample per anchor and averaged over batches.
+
+\paragraph{Procedure.}
+\begin{enumerate}
+  \item \textbf{Noise floor.} Train 1{,}000 steps at $\lambda=0$, evaluating the monitor after every 250 steps (4
+  evaluations). For each watched loss $w$, record the mean $m_w$ and standard deviation $s_w$ of the 4 values and set
+  the threshold
+  \begin{equation}
+  \theta_w = m_w + \max(3 s_w,\ 0.02\, m_w).
+  \end{equation}
+  \item \textbf{Calibration.} From the last floor evaluation,
+  $\lambda_0 = 0.01\,(\mathcal L_{\text{obs}} + 10\,\mathcal L_{\text{rew}})/\Ihat$, so that the penalty starts at 1\%
+  of the prediction loss.
+  \item \textbf{Ramp.} For $k = 0, 1, 2, \dots$ (at most 24 stages): train 1{,}000 steps at $\lambda_k = \lambda_0\, 2^k$,
+  evaluate the monitor once, save the weights and optimiser state, and \emph{flag} stage $k$ if any watched loss exceeds
+  its threshold $\theta_w$.
+  \item \textbf{Stop.} At the first pair of consecutive flagged stages $(k_f, k_f+1)$, stop. The last unflagged stage is
+  $k^* = k_f - 1$ and $\lambda^* = \lambda_{k^*}$. (A single flagged stage followed by an unflagged one does not stop
+  the ramp.)
+  \item \textbf{Continue.} Restore the weights and optimiser state saved at the end of stage $k^*$ and train 3{,}000
+  more steps at $\lambda^*$. The result is the stage-2 bottleneck.
+\end{enumerate}
+
+\paragraph{Realised schedule} (run \run{smtdec\_b8\_infomix}; 13{,}000 steps in total):
+\begin{center}
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+Quantity & Value & Note \\
+\midrule
+floor $m_{\text{rew}}$, $s_{\text{rew}}$, $\theta_{\text{rew}}$ & 0.01466, 0.00011, 0.01498 & $\theta$ set by the $3s$ term \\
+floor $m_{\text{rev}}$, $s_{\text{rev}}$, $\theta_{\text{rev}}$ & 0.3571, 0.0010, 0.3642 & $\theta$ set by the 2\% term \\
+$\Ihat$ on the monitor at the end of the floor & 2.74 nats & batches of 96 \\
+$\lambda_0$ & $5.43\times10^{-4}$ & \\
+first flagged stage $k_f$ & 7, $\lambda_7 = 0.069$ & $\mathcal L_{\text{rew}} = 0.0173$, $\mathcal L_{\text{rev}} = 0.396$; stage 8 also flagged \\
+$k^*$, $\lambda^*$ & 6, $\lambda^* = 0.0347$ & $\lambda^*/\beta \approx 35$ \\
+$\Ihat$ on the monitor after the continuation & 0.79 nats & \\
+\bottomrule
+\end{tabular}}
+\end{center}
+
+\paragraph{Output: the target.} The stage-2 posterior mean defines the target memory used in stage 3,
+\begin{equation}
+b^*_t = \mu_\phi(z_t) \in \R^8,
+\end{equation}
+computed from the cached $z_t$ for every frame of the training store.
+
+% =====================================================================================================================
+\section{Stage 3: carry the bottleneck (DMT, DAgger Memory Training)}
+\label{sec:stage3}
+
+\paragraph{Updater.} The carried memory $b_t \in \R^8$ is the only state passed from one frame to the next:
+\begin{equation}
+b_t = b_{t-1} + f_\theta\big(\,b_{t-1},\ e_\theta(x_{t-2}),\ e_\theta(x_{t-1}),\ e_\theta(x_t),\ a_{t-1}\,\big),
+\qquad b_{-1} = b_{\text{init}},
+\end{equation}
+where $b_{\text{init}}$ is a learned vector (initialised to 0).
+At $t = 0$ and $t = 1$ the missing earlier frames are replaced by $x_0$, and $a_{-1} = 0$. The three newest frames let
+$f_\theta$ see a swap in motion without storing it.
+\begin{itemize}
+  \item Frame encoder $e_\theta$: per-channel standardisation of $x_t$ (statistics of the first 200{,}000 training
+  frames), then Conv$3{\times}3$ ($16\to64$, padding 1), GELU, Conv$3{\times}3$ ($64\to64$, stride 2, padding 1), GELU,
+  flatten ($64\cdot4\cdot4 = 1024$), Linear $1024\to128$.
+  \item Update $f_\theta$: Linear $(8 + 3\cdot128 + 3 = 395)\to256$, GELU, Linear $256\to256$, GELU, Linear $256\to8$.
+  \item Actions enter as their raw lift bits.
+\end{itemize}
+$b_t$ depends only on frames and actions up to $t$; no target or teacher memory is ever an input.
+
+\paragraph{Loss.} Each step samples 64 distinct training episodes. Every episode is unrolled from frame 0 to its end on
+the updater's own states (no teacher forcing); shorter episodes are padded by repeating their last frame and action,
+and padded frames are masked. With $v_{e,t} = 1$ for real frames,
+\begin{equation}
+\mathcal L_3 = \frac{\sum_{e}\sum_{t} v_{e,t}\,\lVert b_{e,t} - b^*_{e,t}\rVert^2}{\sum_{e}\sum_t v_{e,t}},
+\end{equation}
+backpropagated through the whole unroll (up to 76 steps). Like DAgger, the learner is trained on the states it reaches
+itself, with the teacher's $b^*_t$ as the label at each of them.
+
+\paragraph{Why carrying matters.} An 8-d state cannot store the swap history. To match $b^*_t$ at every frame of every
+training episode, $f_\theta$ has to apply a local rule (where the ball code was, and which two cups the newest frames
+show swapping, determine where it is now), which does not depend on the order or the number of swaps.
+
+\paragraph{Training.} 6{,}000 steps, AdamW (peak learning rate $10^{-3}$, one-cycle schedule with 5\% warm-up,
+weight decay 0.01), clip 1.0, bf16 autocast. Run \run{bpost\_infomix\_b8\_s0}.
+
+\paragraph{Caching.} The trained updater is run causally over every episode of the training, evaluation and lift stores,
+and $b_t$ for every frame is stored (fp16) as \run{smt\_z/bpost\_infomix\_b8\_s0}. The updater is frozen from here on.
+
+% =====================================================================================================================
+\section{Stage 4: the world model conditioned on the carried $b$}
+\label{sec:stage4}
+
+\paragraph{Windows.} Every window of 24 consecutive frames $s, \dots, s+23$ inside an episode: the first 8 are
+context, the last 16 are predicted. The window's memory is the carried code at its last context frame,
+\begin{equation}
+m = b_{s+7},
+\end{equation}
+which depends only on frames $0..s+7$, and is the same for all 24 frames of the window. Incoming actions are
+$\bar a_0 = 0$ and $\bar a_j = a_{s+j-1}$ for $j = 1..23$.
+
+\paragraph{Flow matching with diffusion forcing and $x$-prediction.} Each future frame gets its own flow time
+$\tau_j \sim \mathcal U(0,1)$, $j = 8..23$; context frames are clean, $\tau_j = 1$ for $j = 0..7$. With
+$\varepsilon_j \sim \N(0, I)$,
+\begin{equation}
+x^{\tau}_j = \tau_j\, x_{s+j} + (1-\tau_j)\,\varepsilon_j .
+\end{equation}
+The network $G_\vartheta$ predicts the clean frames, $\hat x_{0:23} = G_\vartheta(x^{\tau}_{0:23}, \bar a_{0:23},
+\tau_{0:23}, m)$, and the loss is the squared error on the future frames only,
+\begin{equation}
+\mathcal L_4 = \frac1{16}\sum_{j=8}^{23} \operatorname{mean}\big[(\hat x_j - x_{s+j})^2\big],
+\end{equation}
+where the mean runs over the $16\cdot8\cdot8$ latent numbers, and the loss is averaged over the batch.
+
+\paragraph{Network.} Each latent frame is cut into $2\times2$ patches (16 tokens, Linear $64\to256$) plus a learned
+spatial position embedding, plus one placeholder state token (1-d, loss weight 0). Every token of frame $j$ receives
+the additive conditioning $\mathrm{Lin}(\bar a_j) + \mathrm{Emb}(1000\,\tau_j)$ (sinusoidal embedding of the flow time).
+Four blocks of width 256 with 4 heads follow. Each block has three sub-layers with RMSNorm pre-norms: spatial
+self-attention over the 17 tokens of one frame, causal temporal self-attention over the 24 frames at each token
+position (temporal rotary positions), and a SiLU-gated MLP. 7.93M parameters in total.
+
+\paragraph{Memory through AdaLN-Zero.} The memory enters every block by modulation:
+\begin{gather}
+c = \mathrm{SiLU}\big(\mathrm{Lin}_{256\to256}(\mathrm{SiLU}(\mathrm{Lin}_{8\to256}(m)))\big), \\
+(\delta^{(l)}_{1..3},\ \gamma^{(l)}_{1..3},\ \alpha^{(l)}_{1..3}) = \mathrm{Lin}^{(l)}_{256\to 9\cdot256}(c) \quad
+\text{for block } l, \text{ zero-initialised}, \\
+h = \mathrm{RMSNorm}(y)\odot(1+\gamma^{(l)}_k) + \delta^{(l)}_k, \qquad y \leftarrow y + (1+\alpha^{(l)}_k)\odot
+F^{(l)}_k(h),
+\end{gather}
+with shift $\delta$, scale $\gamma$ and gate $\alpha$, for the sub-layers $F^{(l)}_1$ (spatial attention), $F^{(l)}_2$ (temporal attention), $F^{(l)}_3$ (MLP). At
+initialisation all modulations are zero and the model is the plain memoryless world model. The gate is $1+\alpha$, so
+the zero start keeps every sub-layer on.
+
+\paragraph{Training.} The memory $b$ is frozen (read from the cache). All 7{,}200 episodes (260{,}268 windows),
+60{,}000 steps, batch 128 windows, AdamW (learning rate $10^{-4}$, 500 warm-up steps, weight decay 0.01), clip 1.0,
+bf16, EMA of the weights with decay 0.9999 (the EMA weights are used at test time). Run
+\run{sg04s\_sd3fm\_pbinfomix\_s0}. Apart from the memory, the recipe is identical to the world models it is compared
+with.
+
+% =====================================================================================================================
+\section{Inference}
+\label{sec:inference}
+
+Given the real frames and actions of an episode up to frame $t$:
+\begin{enumerate}
+  \item run the updater from $b_{-1} = b_{\text{init}}$ over frames $0..t$ to get $b_t$ (stages 0--2 are not used at test time);
+  \item take frames $t-7..t$ as context and $m = b_t$;
+  \item generate the next 16 frames given the planned actions, with 16 Euler denoising steps; the $x$-prediction is
+  turned into a velocity $v = (\hat x - x^{\tau})/(1-\tau)$ at each step.
+\end{enumerate}
+At test time the system consists of the frozen SD3 VAE, the updater $(e_\theta, f_\theta)$ with its 8-d state, and the
+world model. The 512-d teacher memory $z_t$ is used only to build the training target $b^*_t$.
+
+% =====================================================================================================================
+\section{Summary of settings}
+
+\begin{center}
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llllll}
+\toprule
+Stage & Trained & Data & Steps $\times$ batch & Optimiser & Loss \\
+\midrule
+0 & $T_\omega, D_\omega, w_r, P_\omega$ & all 7{,}200 eps & $20\text{k}\times128$ anchors & AdamW $3\!\times\!10^{-4}$ &
+$\mathcal L_{\text{obs}}+\mathcal L_{\text{rew}}+\mathcal L_{\text{post}}+0.1\mathcal L_{\text{unif}}$ \\
+1 & $\phi,\psi$ & eps 0--6{,}699 & $8\text{k}\times48$ anchors & AdamW $10^{-3}$ &
+$\mathcal L_{\text{obs}}+\mathcal L_{\text{rew}}+\beta_s\KL$, $\beta\to0.001$ \\
+2 & $\phi,\psi$ & eps 0--6{,}699 & $13\text{k}\times48$ anchors & AdamW $3\!\times\!10^{-4}$ const. &
+$\mathcal L_{\text{obs}}+10\mathcal L_{\text{rew}}+0.001\KL+\lambda\Ihat$ \\
+3 & $e_\theta,f_\theta,b_{\text{init}}$ & eps 0--6{,}699 & $6\text{k}\times64$ episodes & AdamW $10^{-3}$ one-cycle &
+$\lVert b_t-b^*_t\rVert^2$ over full unrolls \\
+4 & $G_\vartheta$ + AdaLN & all 7{,}200 eps & $60\text{k}\times128$ windows & AdamW $10^{-4}$, EMA & $x$-pred.\ flow loss \\
+\bottomrule
+\end{tabular}}
+\end{center}
+In stage 2 the monitor episodes (6{,}700--7{,}199) are used only to set $\lambda^*$; no ball label is used anywhere in
+training.
+
+\end{document}

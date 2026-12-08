@@ -206,6 +206,22 @@ class BarEnv(ManipSpaceEnv):
             bar_mjcf.find('geom', 'debug_grasp').size = [hw * 1.5, 0.0015]
         else:
             raise ValueError(f"unknown bar.shape: {self._bar['shape']}")
+        if self._bar.get('two_tone'):
+            # Two-tone bar (user 2026-11-30): the -x half and the +x half get different colours, so a camera can tell
+            # the ends apart (c's sign becomes visible; no c_view bookkeeping). VISUAL ONLY: the collision capsule moves
+            # to geom group 3 (not drawn by the default MjvOption, groups 0-2) and two massless, non-colliding halves
+            # are drawn in its place (cylinder from the centre to the end of the straight part + the end's hemisphere),
+            # 0.3 mm proud of it. Contacts, masses and inertia are unchanged, so recorded qpos replay identically.
+            assert self._bar['shape'] == 'capsule', 'two_tone is implemented for the capsule bar'
+            body = bar_mjcf.find('body', 'object_0')
+            bar_mjcf.find('geom', 'object_0').group = 3
+            r, xe = hw + 0.0003, hl - hw
+            for side, rgba in ((-1, self._bar['two_tone'][0]), (+1, self._bar['two_tone'][1])):
+                vis = dict(contype=0, conaffinity=0, mass=0, group=1, rgba=list(rgba))
+                body.add('geom', name=f'bar_half_{"neg" if side < 0 else "pos"}', type='cylinder', size=[r],
+                         fromto=[0, 0, 0, side * xe, 0, 0], **vis)
+                body.add('geom', name=f'bar_cap_{"neg" if side < 0 else "pos"}', type='sphere', size=[r],
+                         pos=[side * xe, 0, 0], **vis)
         bar_default.condim = int(self._phys['bar_condim'])
         bar_default.friction = list(self._phys['bar_friction'])
         bar_mjcf.find('geom', 'debug_mass_L').pos = [-self._mass_cfg['offset_d'], 0, 0]
@@ -557,7 +573,7 @@ class BarEnv(ManipSpaceEnv):
         R = np.zeros(9)
         mujoco.mju_quat2Mat(R, m.cam_quat[cam])
         R = R.reshape(3, 3)
-        res = self._render_width
+        res = int(self._cfg.get('resolution', self._render_width))   # the stored image (v4 renders larger, stores 64 px)
         f = 0.5 * res / np.tan(np.radians(m.cam_fovy[cam]) / 2)
         v = (np.asarray(points) - pos) @ R                       # camera frame: x right, y up, looking along -z
         if np.any(v[:, 2] >= 0):

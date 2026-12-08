@@ -1,0 +1,19 @@
+# Control for the 5-cup runs: the 3-CUP store (data/shellgame_train.zarr) restricted to its exactly-3-swap episodes
+# (4,860 = 81 swap sequences x 3 ball starts x 4 start lifts x 15 end sequences... see SHELLGAME_DATA.md), trained
+# with the 5-cup runs' code and settings (bf16, gradient accumulation, 150k steps, step checkpoints every 5k).
+# The 3-cup 0-3 run learned memory at ~80k with fp16 / no accumulation; this checks the new settings on 3 cups.
+#   pixi run train-wm --config-name train_shellgame3_k3 model.native.overrides.accum_steps=2
+defaults:
+  - train_shellgame5
+  - _self_
+
+data:
+  zarr_path: data/shellgame_train.zarr
+  pad_to: 70
+  n_swaps: [3]
+
+logdir: logdir/world_model/${model.name}_shellgame3_k3/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+
+wandb:
+  group: dreamerv3_shellgame5
+  tags: [shellgame, memory-benchmark, dreamerv3, baseline, control, 3cups, k3]

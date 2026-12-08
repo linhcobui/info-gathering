@@ -1,0 +1,15 @@
+# One-drawer cube play data, env v3 (docs/DRAWERCUBE_DATA.md). Generator: scripts/generate_drawercube.py
+out: data/drawercube_v3_train.zarr
+n_episodes: 5000
+resolution: 64          # stored rgb: exact 8x8 box mean of the 512 px render (user, 2026-11-11)
+render_resolution: 512  # every frame rendered at 512 px and written to <video_dir>/ep<index:05d>.mp4 (for the VLM)
+video_dir: data/drawercube_v3_train_512px
+video_crf: 18
+camera: front_pixels    # the env's pixel camera
+env_version: v3         # one wood drawer, 0-4 cubes from red/yellow/purple/green (src/drawercube/env.py, play.py)
+fps: 20                 # OGBench control step 0.05 s
+master_seed: 0          # episode i, attempt a uses seed master_seed * 10_000_000 + i * 100 + a
+max_attempts: 20        # an episode whose outcome checks fail is regenerated with the next seed
+rgb_zstd_level: 9     # zstd 22 was ~8 % smaller but the single writer couldn't keep up
+write_batch: 20       # episodes per bulk append
+workers: 16

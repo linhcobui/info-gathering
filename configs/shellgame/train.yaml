@@ -1,0 +1,50 @@
+# Shell game training store (docs/SHELLGAME_DATA.md section 2): every combination of 0-3 swaps, 7,200 episodes.
+#   MUJOCO_GL=egl pixi run python scripts/generate_shellgame.py --split train --out data/shellgame_train.zarr
+split: train
+seed: 0                      # master seed: shuffles the episode order
+max_swaps: 3                 # n = 0..3, every sequence
+
+# phase durations (frames, one frame = one model step at fps)
+settle_frames: 2
+lift_up_frames: 4
+lift_shown_frames: 4
+lift_down_frames: 4
+swap_frames: 6
+tail_frames: 2
+
+# geometry (meters), as configs/data/memtest0.yaml
+cup_spacing: 0.12
+cup_rest_z: 0.05             # body z so flipped rim rests on floor
+cup_up_z: 0.17               # raised (revealed) body z
+arc_height_front: 0.06       # rightward-moving cup arcs +y (toward camera)
+arc_height_back: 0.06        # leftward-moving cup arcs -y (away)
+ball_radius: 0.03
+ball_z: 0.015
+
+# cup appearance, as memtest0.yaml
+cup_color_mode: same
+cup_color_same: [0.75, 0.12, 0.12, 1.0]
+cup_colors_distinct:
+  - [1.00, 0.75, 0.80, 1.0]
+  - [0.75, 1.00, 0.80, 1.0]
+  - [0.75, 0.80, 1.00, 1.0]
+ball_rgba: [0.95, 0.60, 0.10, 1.0]
+
+# rendering, as memtest0.yaml
+resolution: 224
+fps: 20
+camera: head_on
+camera_pos: [0, -0.45, 0.35]
+camera_xyaxes: [1, 0, 0, 0, 0.65, 0.94]
+
+# store
+chunk_frames: 512
+compressor: zstd22               # numcodecs Zstd(level=22), lossless; see scripts/generate_shellgame.py COMPRESSORS
+
+# ball-pixel check: a pixel is ball-coloured if min(R, G) - B > ball_threshold (uint8 units); a lift shows the
+# ball if at least ball_min_pixels such pixels lie in the lifted slot's columns, and must have none otherwise
+ball_threshold: 60
+ball_min_pixels: 20
+
+zarr_path: data/shellgame_train.zarr
+video_dir: data/videos_shellgame

@@ -1,0 +1,72 @@
+# Drawercube: DreamerV3 world model (r2dreamer, rep_loss "dreamer", size12M) with sequential truncated BPTT.
+# Data: docs/DRAWERCUBE_DATA.md. Env notes: .claude/skills/drawercube/SKILL.md.
+#   - 64 px frames as stored, frameskip 1, 5-D action (dx, dy, dz, dyaw, gripper), no proprio
+#   - 16 streams x 256-step windows (user, 2026-11-09): row i of each batch continues row i of the previous one and
+#     starts from its last posterior latent, detached (model.carry_state); episodes run back to back with is_first
+#     at each start. Gradient horizon 256 steps; the drawers stay closed 186-373 frames (5-95%) before the first
+#     reopens, so most queries are beyond it.
+#   - last 500 episodes held out (train 0-4,499), as for the SD3 flow-matching run
+#   - float16 autocast + GradScaler (the 3-cup run that learned memory used float16); gradient accumulation 2 x 8
+#     to fit the RTX 3060 Ti (exact: same gradient as one batch of 16)
+#
+#   pixi run train-wm --config-name train_drawercube_tbptt256 [overrides]
+defaults:
+  - model: r2dreamer
+  - _self_
+
+hydra:
+  run:
+    dir: ${logdir}
+  job:
+    chdir: false
+
+data:
+  _target_: drawercube.streams.drawercube_streams
+  zarr_path: data/drawercube_train.zarr
+  batch_size: 16                  # streams
+  window: 256
+  holdout_last: 500
+  seed: ${seed}
+  holdout_episodes: 32            # monitoring loss on 32 held-out episodes, zero-state 256-step windows
+
+model:
+  name: dreamerv3
+  image_size: 64
+  carry_state: true
+  native:
+    size: size12M
+    overrides:
+      rep_loss: dreamer
+      compile: true
+      accum_steps: 2              # 2 x 8 streams = batch 16: 16 x 256 in one pass needs ~9 GB, over the 3060 Ti's 8
+
+logdir: logdir/world_model/${model.name}_drawercube_tbptt256/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+seed: 0
+device: cuda:0
+
+loader:                           # holdout loader only; the training stream batches itself
+  batch_size: 2                   # no-grad eval of 16 x 256 in one pass OOMed the 3060 Ti at step 5,000
+                                  # (2026-11-09); 8 x 256 alone needs 3.6 GB, 4 x 256 1.9 GB, beside ~5 GB of training
+  num_workers: 2
+
+trainer:
+  steps: 150000
+  log_every: 250
+  eval_every: 5000
+  best_metric: opt/loss
+  ckpt_every: 2500                # checkpoints/wm_latest.pt (resume=auto; streams restart at fresh episodes)
+  resume: null
+
+periodic_eval:
+  every: 10000
+  keep_checkpoints: true          # checkpoints/wm_step<step>.pt every 10k (105 MB each)
+  fn: null                        # no drawercube memory score yet
+
+wandb:
+  project: info-gathering-wm
+  entity: null
+  group: dreamerv3_drawercube
+  mode: online
+  tags: [drawercube, memory-benchmark, dreamerv3, baseline, tbptt256, sequential]
+
+tensorboard: true

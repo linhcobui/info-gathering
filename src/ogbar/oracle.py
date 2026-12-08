@@ -80,6 +80,16 @@ class BarMarkovOracle:
             return float(np.clip(self._rng.normal(0.0, self._g['sigma']), -s_max, s_max))
         raise ValueError(f"unknown grasp.distribution: {self._g['distribution']}")
 
+    # Turn test (2026-12-05): if set, a bar carried to the SLOT must end at exactly this yaw (period 2 pi, its ends
+    # matter), not at either of the two slot-aligned yaws; set by PlayEpisode.turn so the insert keeps the ends swapped.
+    exact_slot_yaw = None
+
+    def _exact_target(self, tgt_yaw):
+        # only slide-in oracles get it (PlayEpisode sets it there; info's target pose lags the mocap by one step)
+        if self.exact_slot_yaw is None:
+            return None
+        return float(self.exact_slot_yaw)
+
     @staticmethod
     def feasible_yaw(eff_yaw, yaw, period):
         """Copy of `yaw` (mod period) the effector can reach fastest without leaving [-pi, pi]."""
@@ -223,10 +233,15 @@ class BarMarkovOracle:
         return np.array([dest[0], dest[1], Z_MAX])                 # then across at the ceiling
 
     @staticmethod
-    def _carry_turn(grip_yaw, bar_yaw, tgt_yaw):
-        """Smallest feasible effector turn that brings the held bar to the target yaw (bar symmetric under 180 deg)."""
-        d = wrap_pi(2 * (tgt_yaw - bar_yaw)) / 2
-        turns = [d + k * np.pi for k in (-1, 0, 1) if abs(grip_yaw + d + k * np.pi) <= np.pi - YAW_MARGIN]
+    def _carry_turn(grip_yaw, bar_yaw, tgt_yaw, exact=False):
+        """Smallest feasible effector turn that brings the held bar to the target yaw (bar symmetric under 180 deg;
+        exact=True: the bar's ends matter, i.e. period 2 pi, see exact_slot_yaw)."""
+        if exact:
+            d = wrap_pi(tgt_yaw - bar_yaw)
+            turns = [d + k * 2 * np.pi for k in (-1, 0, 1) if abs(grip_yaw + d + k * 2 * np.pi) <= np.pi - YAW_MARGIN]
+        else:
+            d = wrap_pi(2 * (tgt_yaw - bar_yaw)) / 2
+            turns = [d + k * np.pi for k in (-1, 0, 1) if abs(grip_yaw + d + k * np.pi) <= np.pi - YAW_MARGIN]
         return min((abs(x) for x in turns), default=np.inf)
 
     def _planned_grip_yaw(self, eff_yaw, grip_yaw, bar_yaw, tgt_yaw):
@@ -237,7 +252,9 @@ class BarMarkovOracle:
         cands = [grip_yaw + k * np.pi for k in (-1, 0, 1) if abs(grip_yaw + k * np.pi) <= np.pi - YAW_MARGIN]
         plan = getattr(self, '_grip_plan', None)
         if plan is None:
-            best = min(cands, key=lambda c: self._carry_turn(c, bar_yaw, tgt_yaw) + 0.25 * abs(c - eff_yaw))
+            ex = self._exact_target(tgt_yaw)
+            best = min(cands, key=lambda c: self._carry_turn(c, bar_yaw, tgt_yaw if ex is None else ex, ex is not None)
+                       + 0.25 * abs(c - eff_yaw))
             self._grip_plan = best
             return best
         best = min(cands, key=lambda c: abs(c - plan))
@@ -559,6 +576,10 @@ class BarMarkovOracle:
         # Of the two equivalent target yaws (bar symmetric under 180 deg), the one reachable by a feasible
         # effector rotation; the target grasp point follows that choice.
         rot = self.feasible_yaw(eff_yaw, eff_yaw + wrap_pi(2 * (tgt_yaw - bar_yaw)) / 2, np.pi) - eff_yaw
+        ex = self._exact_target(tgt_yaw)
+        if ex is not None:                       # the bar's ends matter: only the copy with period 2 pi
+            r2 = self.feasible_yaw(eff_yaw, eff_yaw + wrap_pi(ex - bar_yaw), 2 * np.pi)
+            rot = rot if r2 is None else r2 - eff_yaw
         tgt_yaw_eff = bar_yaw + rot
         tg = tgt_pos + self._s * self._bar_axis(tgt_yaw_eff)                 # target grasp point (world)
         if (self._cfg.get('cradle') or {}).get('enabled'):

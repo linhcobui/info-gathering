@@ -7,6 +7,26 @@
 - **First dataset (complete):** 400 episodes at 224 px, `data/ogbar_v3_400.zarr`, 396,972 frames, 5.5 GB (debug videos of the first 10 in `data/videos_ogbar_v3_400/`). 391 episodes run the full 1000 steps; 9 end early (279–909 steps) because the bar ended up out of the arm's reach (`episode/unreachable`).
 - **Open issues** are listed under [Known issues](#known-issues).
 
+## v4 store (2026-11-13): cube-drawer format, no CoM leak
+
+Config [`configs/data/ogbar_v4.yaml`](../configs/data/ogbar_v4.yaml) = the v3 scene unchanged (physics, bar, slot,
+side camera, see-through arm, 1,000 steps at 20 Hz, action noise) recorded the way cube-drawer v3 is. Pipeline
+[`scripts/ogbar_v4_pipeline.sh`](../scripts/ogbar_v4_pipeline.sh) (log `logs/ogbar_v4_pipeline.log`), resumable.
+
+| | v4 |
+|---|---|
+| Episodes | 5,000, master seed 0; held-out = the last 500 (4,500–4,999), as cube-drawer |
+| Store | `data/ogbar_v4_train.zarr`: `rgb` (N, 64, 64, 3) = exact 8×8 box mean (integer, round half up) of a 512 px render; everything in the v3 store below, plus `proprio` (N, 5) = effector x, y, z, yaw, gripper opening (as cube-drawer) and `com_offset` (N,) = the hidden CoM c in m, every frame; `episodes.jsonl` one line per episode (episode table values, plan, segments, video path) |
+| Video | one H.264 mp4 per episode at 512 px, 20 fps, CRF 18: `data/ogbar_v4_train_512px/ep<index:05d>.mp4`, frame t = `rgb[t]` (decoded mp4 box-meaned to 64 px differs from `rgb` by 1.3 levels on average: compression) |
+| SD3 cache | `data/cache/ogbar_v4_train_sd3_64px.zarr` (`scripts/cache_sd3_latents.py`, posterior mean, as cube-drawer) |
+| Policy | **no privileged CoM in any action** (`play.com_rule: estimate`): a slide-in pair only runs after ≥ 2 probes gave a tilt reading and always grips at their estimate (in a sampled plan it moves to just after the 2nd probe, or is dropped; `com_estimate` labels update after every probe from the 2nd reading on). `p_pair` 0.3 (v3: 0.6). |
+| Start-pose check | the "whole bar in view" margin is measured in the stored 64 px image (was: the render size) |
+
+200-episode test (24 workers, 2 min; 5,000 ≈ 50 min, ≈ 15 GB with the mp4s): 51/200 episodes have a slide-in
+(51 slide-ins, 12 seated), all gripped at the probe estimate (|grip − true CoM| median 2.0 cm, < 4.5 cm in 39/51);
+end-of-episode estimate within 2 cm of the true CoM in 47 %, sign wrong in 24 % (probes far from the CoM saturate at
+~50° tilt and the line fit then falls back to the most level probe). Smashes 164, 19 seated. No rejected episodes.
+
 ## Purpose
 
 We want an offline dataset for world-model training in which an object has a property that **cannot be seen but changes how it behaves**.
@@ -108,7 +128,7 @@ It is recorded per frame as `success`. A bar can count as seated for a moment an
 
 Each episode is exactly **1000 steps** at 20 Hz (200 world-model steps at frameskip 5). The policy draws a **plan**, a shuffled list of units:
 - 0–4 probes (uniform);
-- a slide-in "pair" with probability 0.6;
+- a slide-in "pair" with probability 0.6 (v4: 0.3);
 - a smash with probability 0.5;
 - Binomial(3, 0.25) free moves;
 - at least one unit in total.
@@ -241,7 +261,7 @@ All 25 probes held, with no slips. At a 15 cm lift a long lever lets the low end
 
 ## Known issues
 
-1. **The true COM can leak into the actions.** A slide-in grips at the *true* COM unless at least 2 probes came earlier in the episode, which is most episodes. The recorded actions therefore reveal the hidden COM. Options: only slide in after ≥ 2 probes, or always grip at the probe estimate.
+1. **The true COM can leak into the actions** (v3; fixed in v4 by `play.com_rule: estimate`). A slide-in grips at the *true* COM unless at least 2 probes came earlier in the episode, which is most episodes. The recorded actions therefore reveal the hidden COM. Options: only slide in after ≥ 2 probes, or always grip at the probe estimate.
 2. **The probe COM estimate is weak.** With no-slip, the bar hangs level anywhere within about 4.5 cm of the COM, so the straight-line tilt fit has a dead zone. In 10-episode checks, some estimates were off by about 10 cm.
 3. **Jerky empty-gripper travel.** Approach and retreat (oracle phases 1 and 9) use OGBench's controller, which moves at full speed until the waypoint and turns the wrist at its maximum rate. There is also a one-step jump when a probe takes over after grasping.
 4. **Smashes sometimes seat** (5/48) with flat pads + no-slip. They were 0 with the earlier rod fingertips.
@@ -266,3 +286,29 @@ All 25 probes held, with no slips. At a 15 cm lift a long lever lets the low end
 - Push-based slide-out.
 - Slower, rarer free moves and more probes.
 - 224 px side view only.
+
+## v5 store: two-tone bar (2026-12-01)
+
+v4 re-rendered with the bar's −x half red (0.96, 0.26, 0.33) and +x half blue (0.15, 0.55, 1.0), so a camera can tell
+the ends apart. c's sign is then visible and the c_view bookkeeping goes away.
+
+- **Visual only.** The collision capsule moves to geom group 3, which is not drawn. Two massless, non-colliding halves
+  are drawn in its place (`bar.two_tone` in `src/ogbar/envs/bar_env.py`). Physics, contacts and inertia are unchanged.
+- **Built by replaying v4's recorded qpos** (`scripts/rerender_ogbar_v5.py`). The 5,000 episodes, actions, qpos and every
+  label are identical to v4; only `rgb` and the mp4s are new.
+  - Check: replaying with two_tone off reproduces v4 rgb to 0.03 grey levels.
+- **Config:** `configs/data/ogbar_v5.yaml`.
+- **Pipeline:** `scripts/ogbar_v5_pipeline.sh` (3060 Ti).
+- **Outputs:**
+  - store `data/ogbar_v5_train.zarr` (64 px = 8×8 box mean of 512 px);
+  - mp4s `data/ogbar_v5_train_512px/`;
+  - SD3 caches `data/cache/ogbar_v5_train_sd3_64px.zarr` and `data/cache/ogbar_v5_k5_sd3_64px.zarr`;
+  - `lift_onset` copied from v4, since it is computed from the actions.
+- **Preview:** `figures/ogbar_two_tone/preview_red_blue.png`.
+- **Models on v5 (2026-12-02/03, `scripts/ogbar_v5_train_chain.sh`, scripts read the store version from `OGBAR_VER`):**
+  tilt reader refit (`figures/ogbar_tilt_reader_v5/`, held-out 0.45° mean); P_ctx `ogv5_sd3fm_h8f16_s0`; SMT A4
+  `ogv5k5_smt_reward_unif0_fpd128l2k8_s0` (ridge R² c_view 0.07 at step 0, 0.81 at step 100: same as v4) -> min-I mix
+  bottleneck (λ* 1.3e-3, I 2.45 nats) -> DMT 30k (monitor MSE 1.29 of var 2.78; v4 0.46) -> carried-b WM
+  `ogv5_sd3fm_pa4rrinfomix_s0`. Recall CSVs `figures/ogbar_recall_v5/{,seen,seen_b}`. Mean |tilt error| (later probes,
+  episode-weighted) seen / held-out: P_ctx 24.1° / 25.3° (v4 23.0 / 25.1); carried b 9.0° / 17.1° (v4 8.8 / 16.8);
+  within 5°: carried b 58 % / 42 % (v4 54 / 38). **The two-tone bar changed nothing material.**

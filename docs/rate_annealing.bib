@@ -1,0 +1,348 @@
+% References for docs/RATE_ANNEALING.md and docs/RATE_ANNEALING_GAUSSIAN.md.
+% Every entry checked on 2026-12-01/02 against the arXiv abstract page, the publisher
+% (Crossref / PMLR / NeurIPS proceedings / ACL Anthology / AAAI) and the paper text.
+% Claim-by-claim notes, with section / equation numbers: docs/RATE_ANNEALING_REFS.md.
+
+% ---------------------------------------------------------------- MI estimators and bounds
+
+@article{kolchinsky2017mixture,
+  author  = {Kolchinsky, Artemy and Tracey, Brendan D.},
+  title   = {Estimating Mixture Entropy with Pairwise Distances},
+  journal = {Entropy},
+  volume  = {19},
+  number  = {7},
+  pages   = {361},
+  year    = {2017},
+  doi     = {10.3390/e19070361},
+  eprint  = {1706.02419},
+  archivePrefix = {arXiv},
+  note    = {The published version has an error in Section V (bounds on mutual information),
+             corrected only in arXiv v4 (22 Aug 2018); a separate published correction,
+             Entropy 19(11):588, doi:10.3390/e19110588, fixes the homoscedastic lower-bound formula.
+             Cite arXiv v4 for the MI bounds (Eqs. 17--18).}
+}
+
+@article{kolchinsky2019nonlinear,
+  author  = {Kolchinsky, Artemy and Tracey, Brendan D. and Wolpert, David H.},
+  title   = {Nonlinear Information Bottleneck},
+  journal = {Entropy},
+  volume  = {21},
+  number  = {12},
+  pages   = {1181},
+  year    = {2019},
+  doi     = {10.3390/e21121181},
+  eprint  = {1705.02436},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{poole2019variational,
+  author    = {Poole, Ben and Ozair, Sherjil and van den Oord, Aaron and Alemi, Alexander A. and Tucker, George},
+  title     = {On Variational Bounds of Mutual Information},
+  booktitle = {Proceedings of the 36th International Conference on Machine Learning (ICML)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {97},
+  pages     = {5171--5180},
+  publisher = {PMLR},
+  year      = {2019},
+  eprint    = {1905.06922},
+  archivePrefix = {arXiv},
+  url       = {https://proceedings.mlr.press/v97/poole19a.html}
+}
+
+@inproceedings{cheng2020club,
+  author    = {Cheng, Pengyu and Hao, Weituo and Dai, Shuyang and Liu, Jiachang and Gan, Zhe and Carin, Lawrence},
+  title     = {{CLUB}: A Contrastive Log-ratio Upper Bound of Mutual Information},
+  booktitle = {Proceedings of the 37th International Conference on Machine Learning (ICML)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {119},
+  pages     = {1779--1788},
+  publisher = {PMLR},
+  year      = {2020},
+  eprint    = {2006.12013},
+  archivePrefix = {arXiv},
+  url       = {https://proceedings.mlr.press/v119/cheng20b.html},
+  note      = {Source of the name ``L1Out'' for the leave-one-out bound of Poole et al. (2019).}
+}
+
+@inproceedings{mcallester2020formal,
+  author    = {McAllester, David and Stratos, Karl},
+  title     = {Formal Limitations on the Measurement of Mutual Information},
+  booktitle = {Proceedings of the 23rd International Conference on Artificial Intelligence and Statistics (AISTATS)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {108},
+  pages     = {875--884},
+  publisher = {PMLR},
+  year      = {2020},
+  eprint    = {1811.04251},
+  archivePrefix = {arXiv},
+  url       = {https://proceedings.mlr.press/v108/mcallester20a.html}
+}
+
+@article{guo2005immse,
+  author  = {Guo, Dongning and Shamai (Shitz), Shlomo and Verd{\'u}, Sergio},
+  title   = {Mutual Information and Minimum Mean-Square Error in {G}aussian Channels},
+  journal = {IEEE Transactions on Information Theory},
+  volume  = {51},
+  number  = {4},
+  pages   = {1261--1282},
+  year    = {2005},
+  doi     = {10.1109/TIT.2005.844072},
+  eprint  = {cs/0412108},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{goldfeld2021sliced,
+  author    = {Goldfeld, Ziv and Greenewald, Kristjan},
+  title     = {Sliced Mutual Information: A Scalable Measure of Statistical Dependence},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {34},
+  pages     = {17567--17578},
+  year      = {2021},
+  eprint    = {2110.05279},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{ma2020hsic,
+  author    = {Ma, Wan-Duo Kurt and Lewis, J. P. and Kleijn, W. Bastiaan},
+  title     = {The {HSIC} Bottleneck: Deep Learning without Back-Propagation},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  volume    = {34},
+  number    = {04},
+  pages     = {5085--5092},
+  year      = {2020},
+  doi       = {10.1609/aaai.v34i04.5950},
+  eprint    = {1908.01580},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------- information bottleneck
+
+@inproceedings{tishby1999ib,
+  author    = {Tishby, Naftali and Pereira, Fernando C. and Bialek, William},
+  title     = {The Information Bottleneck Method},
+  booktitle = {Proceedings of the 37th Annual Allerton Conference on Communication, Control and Computing},
+  pages     = {368--377},
+  year      = {1999},
+  eprint    = {physics/0004057},
+  archivePrefix = {arXiv},
+  note      = {arXiv version posted 24 Apr 2000.}
+}
+
+@inproceedings{alemi2017vib,
+  author    = {Alemi, Alexander A. and Fischer, Ian and Dillon, Joshua V. and Murphy, Kevin},
+  title     = {Deep Variational Information Bottleneck},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2017},
+  eprint    = {1612.00410},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{wu2020learnability,
+  author    = {Wu, Tailin and Fischer, Ian and Chuang, Isaac L. and Tegmark, Max},
+  title     = {Learnability for the Information Bottleneck},
+  booktitle = {Proceedings of the 35th Conference on Uncertainty in Artificial Intelligence (UAI 2019)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {115},
+  pages     = {1050--1060},
+  publisher = {PMLR},
+  year      = {2020},
+  eprint    = {1907.07331},
+  archivePrefix = {arXiv},
+  url       = {https://proceedings.mlr.press/v115/wu20b.html},
+  note      = {Conference held July 2019; PMLR volume published Aug 2020 (PMLR BibTeX gives 2020).
+             Also published as Entropy 21(10):924, 2019 (entry wu2019learnability).}
+}
+
+@article{wu2019learnability,
+  author  = {Wu, Tailin and Fischer, Ian and Chuang, Isaac L. and Tegmark, Max},
+  title   = {Learnability for the Information Bottleneck},
+  journal = {Entropy},
+  volume  = {21},
+  number  = {10},
+  pages   = {924},
+  year    = {2019},
+  doi     = {10.3390/e21100924}
+}
+
+@inproceedings{wu2020phase,
+  author    = {Wu, Tailin and Fischer, Ian},
+  title     = {Phase Transitions for the Information Bottleneck in Representation Learning},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2020},
+  eprint    = {2001.01878},
+  archivePrefix = {arXiv}
+}
+
+@article{rose1998deterministic,
+  author  = {Rose, Kenneth},
+  title   = {Deterministic Annealing for Clustering, Compression, Classification, Regression, and Related Optimization Problems},
+  journal = {Proceedings of the IEEE},
+  volume  = {86},
+  number  = {11},
+  pages   = {2210--2239},
+  year    = {1998},
+  doi     = {10.1109/5.726788}
+}
+
+@article{shalizi2001computational,
+  author  = {Shalizi, Cosma Rohilla and Crutchfield, James P.},
+  title   = {Computational Mechanics: Pattern and Prediction, Structure and Simplicity},
+  journal = {Journal of Statistical Physics},
+  volume  = {104},
+  number  = {3--4},
+  pages   = {817--879},
+  year    = {2001},
+  doi     = {10.1023/A:1010388907793},
+  eprint  = {cond-mat/9907176},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------- VAE rate, KL annealing, collapse
+
+@inproceedings{hoffman2016elbo,
+  author    = {Hoffman, Matthew D. and Johnson, Matthew J.},
+  title     = {{ELBO} Surgery: Yet Another Way to Carve Up the Variational Evidence Lower Bound},
+  booktitle = {NIPS 2016 Workshop on Advances in Approximate Bayesian Inference},
+  year      = {2016},
+  url       = {https://web.archive.org/web/2018/http://approximateinference.org/2016/accepted/HoffmanJohnson2016.pdf},
+  note      = {No arXiv version. The original approximateinference.org/2016 URL now serves an
+             unrelated (spam) page; use the Wayback copy.}
+}
+
+@inproceedings{chen2018isolating,
+  author    = {Chen, Ricky T. Q. and Li, Xuechen and Grosse, Roger B. and Duvenaud, David K.},
+  title     = {Isolating Sources of Disentanglement in Variational Autoencoders},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  volume    = {31},
+  year      = {2018},
+  eprint    = {1802.04942},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{alemi2018broken,
+  author    = {Alemi, Alexander A. and Poole, Ben and Fischer, Ian and Dillon, Joshua V. and Saurous, Rif A. and Murphy, Kevin},
+  title     = {Fixing a Broken {ELBO}},
+  booktitle = {Proceedings of the 35th International Conference on Machine Learning (ICML)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {80},
+  pages     = {159--168},
+  publisher = {PMLR},
+  year      = {2018},
+  eprint    = {1711.00464},
+  archivePrefix = {arXiv},
+  url       = {https://proceedings.mlr.press/v80/alemi18a.html}
+}
+
+@inproceedings{bowman2016generating,
+  author    = {Bowman, Samuel R. and Vilnis, Luke and Vinyals, Oriol and Dai, Andrew M. and Jozefowicz, Rafal and Bengio, Samy},
+  title     = {Generating Sentences from a Continuous Space},
+  booktitle = {Proceedings of the 20th {SIGNLL} Conference on Computational Natural Language Learning (CoNLL)},
+  pages     = {10--21},
+  address   = {Berlin, Germany},
+  publisher = {Association for Computational Linguistics},
+  year      = {2016},
+  doi       = {10.18653/v1/K16-1002},
+  eprint    = {1511.06349},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{sonderby2016ladder,
+  author    = {S{\o}nderby, Casper Kaae and Raiko, Tapani and Maal{\o}e, Lars and S{\o}nderby, S{\o}ren Kaae and Winther, Ole},
+  title     = {Ladder Variational Autoencoders},
+  booktitle = {Advances in Neural Information Processing Systems (NIPS)},
+  volume    = {29},
+  year      = {2016},
+  eprint    = {1602.02282},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{fu2019cyclical,
+  author    = {Fu, Hao and Li, Chunyuan and Liu, Xiaodong and Gao, Jianfeng and Celikyilmaz, Asli and Carin, Lawrence},
+  title     = {Cyclical Annealing Schedule: A Simple Approach to Mitigating {KL} Vanishing},
+  booktitle = {Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (NAACL-HLT), Volume 1},
+  pages     = {240--250},
+  address   = {Minneapolis, Minnesota},
+  publisher = {Association for Computational Linguistics},
+  year      = {2019},
+  doi       = {10.18653/v1/N19-1021},
+  eprint    = {1903.10145},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{burda2016iwae,
+  author    = {Burda, Yuri and Grosse, Roger and Salakhutdinov, Ruslan},
+  title     = {Importance Weighted Autoencoders},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2016},
+  eprint    = {1509.00519},
+  archivePrefix = {arXiv},
+  note      = {The arXiv comment ``Submitted to ICLR 2015'' is wrong; the PDF and proceedings say ICLR 2016.}
+}
+
+@article{rezende2018taming,
+  author  = {Rezende, Danilo Jimenez and Viola, Fabio},
+  title   = {Taming {VAE}s},
+  journal = {arXiv preprint arXiv:1810.00597},
+  year    = {2018},
+  eprint  = {1810.00597},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------- anti-collapse regularisers
+
+@inproceedings{wang2020uniformity,
+  author    = {Wang, Tongzhou and Isola, Phillip},
+  title     = {Understanding Contrastive Representation Learning through Alignment and Uniformity on the Hypersphere},
+  booktitle = {Proceedings of the 37th International Conference on Machine Learning (ICML)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {119},
+  pages     = {9929--9939},
+  publisher = {PMLR},
+  year      = {2020},
+  eprint    = {2005.10242},
+  archivePrefix = {arXiv},
+  url       = {https://proceedings.mlr.press/v119/wang20k.html}
+}
+
+@article{balestriero2025lejepa,
+  author  = {Balestriero, Randall and LeCun, Yann},
+  title   = {{LeJEPA}: Provable and Scalable Self-Supervised Learning Without the Heuristics},
+  journal = {arXiv preprint arXiv:2511.08544},
+  year    = {2025},
+  eprint  = {2511.08544},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------- automatic loss weighting (set aside)
+
+@article{li2024lossagent,
+  author  = {Li, Bingchen and Li, Xin and Lu, Yiting and Chen, Zhibo},
+  title   = {{LossAgent}: Towards Any Optimization Objectives for Image Processing with {LLM} Agents},
+  journal = {arXiv preprint arXiv:2412.04090},
+  year    = {2024},
+  eprint  = {2412.04090},
+  archivePrefix = {arXiv}
+}
+
+@inproceedings{zhang2025interactive,
+  author    = {Zhang, Wentao and Lu, Yang Young and Deng, Yuntian},
+  title     = {Interactive Training: Feedback-Driven Neural Network Optimization},
+  booktitle = {Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing: System Demonstrations},
+  pages     = {851--861},
+  address   = {Suzhou, China},
+  publisher = {Association for Computational Linguistics},
+  year      = {2025},
+  doi       = {10.18653/v1/2025.emnlp-demos.65},
+  eprint    = {2510.02297},
+  archivePrefix = {arXiv}
+}
+
+@article{ko2026dlc,
+  author  = {Ko, Jaewan and Choi, Janghoon},
+  title   = {{DLC}: A Metric-Guided Dynamic Loss Controller for Multi-Objective Training},
+  journal = {arXiv preprint arXiv:2610.11433},
+  year    = {2026},
+  eprint  = {2610.11433},
+  archivePrefix = {arXiv},
+  note    = {arXiv comment: accepted to ACCV 2026.}
+}

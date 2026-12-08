@@ -1,0 +1,56 @@
+# Shell game training store with 0-5 swaps, for the second DreamerV3 run (docs/SHELLGAME_DATA.md section 2b).
+# The space is every (ball 3 x start action 4 x swap sequence of n = 0..5 slot pairs x end-lift sequence 15)
+# = 180 * (1 + 3 + 9 + 27 + 81 + 243) = 65,520 tuples; 7,200 are drawn uniformly WITHOUT replacement (master seed
+# 0), so each n appears in proportion to 3^n (about 67% have 5 swaps; the 0-3 store has 67.5% with 3).
+# Everything else is the 0-3 store's (configs/shellgame/train.yaml). Longest episode 16 + 6*5 + 12*3 = 82 frames.
+#   MUJOCO_GL=egl pixi run python scripts/generate_shellgame.py --split train --config configs/shellgame/train05.yaml \
+#       --out data/shellgame_train05.zarr
+split: train
+seed: 0                      # master seed: draws the 7,200 episodes (without replacement) and so their order
+max_swaps: 5                 # the space: every (ball, start, swap sequence of n = 0..5, end sequence)
+n_episodes: 7200             # drawn uniformly without replacement from the 65,520 of that space (as many as the 0-3 store)
+
+# phase durations (frames, one frame = one model step at fps)
+settle_frames: 2
+lift_up_frames: 4
+lift_shown_frames: 4
+lift_down_frames: 4
+swap_frames: 6
+tail_frames: 2
+
+# geometry (meters), as configs/data/memtest0.yaml
+cup_spacing: 0.12
+cup_rest_z: 0.05             # body z so flipped rim rests on floor
+cup_up_z: 0.17               # raised (revealed) body z
+arc_height_front: 0.06       # rightward-moving cup arcs +y (toward camera)
+arc_height_back: 0.06        # leftward-moving cup arcs -y (away)
+ball_radius: 0.03
+ball_z: 0.015
+
+# cup appearance, as memtest0.yaml
+cup_color_mode: same
+cup_color_same: [0.75, 0.12, 0.12, 1.0]
+cup_colors_distinct:
+  - [1.00, 0.75, 0.80, 1.0]
+  - [0.75, 1.00, 0.80, 1.0]
+  - [0.75, 0.80, 1.00, 1.0]
+ball_rgba: [0.95, 0.60, 0.10, 1.0]
+
+# rendering, as memtest0.yaml
+resolution: 224
+fps: 20
+camera: head_on
+camera_pos: [0, -0.45, 0.35]
+camera_xyaxes: [1, 0, 0, 0, 0.65, 0.94]
+
+# store
+chunk_frames: 512
+compressor: zstd22               # numcodecs Zstd(level=22), lossless; see scripts/generate_shellgame.py COMPRESSORS
+
+# ball-pixel check: a pixel is ball-coloured if min(R, G) - B > ball_threshold (uint8 units); a lift shows the
+# ball if at least ball_min_pixels such pixels lie in the lifted slot's columns, and must have none otherwise
+ball_threshold: 60
+ball_min_pixels: 20
+
+zarr_path: data/shellgame_train05.zarr
+video_dir: data/videos_shellgame05

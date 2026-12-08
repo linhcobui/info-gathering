@@ -6,12 +6,13 @@ colours and axes below.
 
 ## Colours
 
-Use only these ten colours.
+Use only these eleven colours.
 
 | Hex | Name | Role |
 |---|---|---|
 | `#ff9500` | orange | **highlight**: our method, or the one thing the figure is about. At most one highlighted thing per figure. |
 | `#0048a6` | dark blue | interesting baseline / alternative (1st choice) |
+| `#f1314b` | red | **rival / bad**: the baseline we are trying to beat, a clearly bad baseline, or anything unsafe, bad or undesirable (2nd baseline colour, right after dark blue). `RIVAL` in `figure_style.py`. |
 | `#0091ff` | bright blue | interesting baseline / alternative (2nd) |
 | `#740cad` | purple | interesting baseline / alternative (3rd) |
 | `#0d948f` | teal | interesting baseline / alternative (4th) |
@@ -27,6 +28,9 @@ Rules:
 - **Dull for obvious, bright for interesting.** Baselines whose behaviour is expected (Naive, deterministic prior,
   chance level) get black / greys. Methods worth comparing against get the blues and purples, in the table's
   order.
+- **Red for the rival or the bad.** Red `#f1314b` goes to the baseline we are trying to beat, a clearly bad
+  baseline, or anything unsafe, bad or undesirable (failure cases, errors, forbidden regions). Never use it for
+  something good or neutral.
 - **Colour follows the thing, not its rank.** A method keeps its colour across every figure in a set.
 - Don't rely on colour alone: label lines or bars directly where possible, and always include a legend for 2 or
   more series.

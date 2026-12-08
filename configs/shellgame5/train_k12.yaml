@@ -1,0 +1,60 @@
+# 5-cup shell game training store, EXACTLY 12 swaps per episode (docs/SHELLGAME5_DATA.md): 5,000 distinct (ball_start, 12-swap sequence) pairs drawn uniformly without replacement from 5 x 10^12.
+# Start: 1/3 lift all, 1/3 single lift of the ball's cup, 1/3 single lift of an empty cup (exact, balanced assignment);
+# end: 1-3 single-cup lifts of distinct cups, balanced over the 85 sequences. Episode = 16 + 6 k + 12 L frames
+# (k = 12: 100-124). Longest = 124 (the loader's pad_to).
+#   MUJOCO_GL=egl pixi run python scripts/generate_shellgame.py --split train_k --config configs/shellgame5/train_k12.yaml \
+#       --out data/shellgame5_train_k12.zarr
+split: train_k
+seed: 0                      # master seed; streams np.random.default_rng([seed, swaps, s]) (shellgame.fixed_swap_episode_list)
+swaps: 12                     # every episode has exactly this many swaps
+n_episodes: 5000
+eval_config: configs/shellgame5/eval.yaml     # its (ball_start, swap sequence) overlap with this store is recorded
+
+# phase durations (frames, one frame = one model step at fps): as configs/shellgame/train.yaml
+settle_frames: 2
+lift_up_frames: 4
+lift_shown_frames: 4
+lift_down_frames: 4
+swap_frames: 6               # regardless of the distance between the two slots
+tail_frames: 2
+
+# geometry (meters): 5 cups, closer together than the 3-cup scene (0.12), arcs twice as deep (0.06) so a moving
+# cup clears the standing cups it passes (cups are 0.085 m wide)
+n_cups: 5
+cup_spacing: 0.10            # slots at x = -0.20, -0.10, 0, 0.10, 0.20
+cup_rest_z: 0.05             # body z so flipped rim rests on floor
+cup_up_z: 0.17               # raised (revealed) body z
+arc_height_front: 0.12       # the rightward-moving cup arcs to +y (away from the camera) by this much
+arc_height_back: 0.12        # the leftward-moving cup arcs to -y (toward the camera)
+ball_radius: 0.03
+ball_z: 0.015
+
+# cup appearance, as configs/shellgame/train.yaml
+cup_color_mode: same
+cup_color_same: [0.75, 0.12, 0.12, 1.0]
+cup_colors_distinct:
+  - [1.00, 0.75, 0.80, 1.0]
+  - [0.75, 1.00, 0.80, 1.0]
+  - [0.75, 0.80, 1.00, 1.0]
+  - [0.80, 0.80, 0.75, 1.0]
+  - [0.90, 0.85, 1.00, 1.0]
+ball_rgba: [0.95, 0.60, 0.10, 1.0]
+
+# rendering: 224 px, 20 fps, the same head_on camera axes and fovy as the 3-cup stores, moved back to fit 5 cups
+resolution: 224
+fps: 20
+camera: head_on
+camera_pos: [0, -0.585, 0.455]
+camera_xyaxes: [1, 0, 0, 0, 0.65, 0.94]
+camera_fovy: 45
+
+# store
+chunk_frames: 512
+compressor: zstd22               # numcodecs Zstd(level=22), lossless; see scripts/generate_shellgame.py COMPRESSORS
+
+# ball-pixel check (224 px): a pixel is ball-coloured if min(R, G) - B > ball_threshold (uint8 units); a lift shows
+# the ball if at least ball_min_pixels such pixels lie in the lifted slot's columns, and must have none otherwise
+ball_threshold: 60
+ball_min_pixels: 20
+
+zarr_path: data/shellgame5_train_k12.zarr

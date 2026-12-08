@@ -1,4 +1,4 @@
-[project]
+[workspace]
 name = "info-gathering"
 version = "0.1.0"
 description = "Offline dataset generation for cups-and-ball world model"
@@ -36,6 +36,7 @@ ipykernel = "*"
 
 # EGL for headless GPU rendering
 libglvnd = "*"
+scikit-learn = ">=1.9.1,<2"
 
 [pypi-options]
 extra-index-urls = ["https://download.pytorch.org/whl/cu128"]
@@ -67,30 +68,138 @@ wandb = "*"
 pandas = ">=3.1.0, <4"
 pyarrow = ">=26.0.1, <27"
 pytest = ">=9.2.0, <10"
+diffusers = ">=0.35"
+memory-maze = "==1.0.3"
+gym = "==0.26.2"
 
 # ---------------------------------------------------------------------------
-# ReMemBench (submodules/ReMemBench, a RoboCasa fork) + its robosuite fork
-# (submodules/robosuite, branch abs_robot). Separate environment: robocasa
-# hard-pins numpy==1.23.3 / numba==0.56.4 / mujoco==3.2.6, and numba 0.56 has
-# no Python 3.11 build, so it cannot share the default env (numpy 2, mujoco 3.13).
-#   pixi run -e remembench remembench-download-assets   # ~5GB kitchen assets
-#   pixi run -e remembench remembench-setup-macros
+# Separate "vlm" environment for frozen VLM inference (Qwen3.5-9B).
+# Kept apart from the default env: transformers 5.x pulls a newer
+# huggingface_hub / tokenizers stack that we don't want in the training env.
+# Use:  pixi run -e vlm python ...
 # ---------------------------------------------------------------------------
-[feature.remembench.dependencies]
+[feature.vlm.dependencies]
+python = "3.11.*"
+pip = "*"
+numpy = "*"
+pillow = "*"
+zarr = "<3"
+imageio = "*"
+imageio-ffmpeg = "*"
+tqdm = "*"
+pyyaml = "*"
+
+[feature.vlm.pypi-dependencies]
+torch = "==2.8.0"
+torchvision = "==0.23.0"
+transformers = ">=5.22,<6"
+accelerate = "*"
+qwen-vl-utils = "*"
+flash-linear-attention = "==0.4.2"   # 0.5+ needs triton>3.4 (torch 2.8 ships 3.4); fast kernels for Qwen3.5's linear-attention layers
+bitsandbytes = "*"             # optional 4-bit loading
+
+# ---------------------------------------------------------------------------
+# Separate "vllm" environment: fast batched Qwen3.5 inference for video
+# annotation (scripts/vlm_annotate_vllm.py). vLLM pins its own torch, so it
+# cannot share the "vlm" env. CUDA 12.9 builds: the driver here is 560
+# (CUDA 12.6), too old for vLLM's default CUDA 13 wheels.
+# Use:  pixi run -e vllm python ...
+# ---------------------------------------------------------------------------
+[feature.vllm.dependencies]
+# Only python here: everything else from PyPI so vLLM's exact pins (numpy,
+# setuptools, ...) are not fought by the conda solve.
+python = "3.12.*"
+pip = "*"
+setuptools = ">=78.1.1,<81"     # pulled in by pip; vllm 0.32 pins this range
+
+[feature.vllm.pypi-dependencies]
+imageio = "*"
+av = "*"
+tqdm = "*"
+torch = { version = "==2.13.0", index = "https://download.pytorch.org/whl/cu129" }
+torchvision = { version = "==0.28.0", index = "https://download.pytorch.org/whl/cu129" }
+torchaudio = { version = "==2.11.0", index = "https://download.pytorch.org/whl/cu129" }
+torchcodec = { version = "==0.17.0", index = "https://download.pytorch.org/whl/cu126" }  # PyPI build links CUDA 13 libs
+vllm = { url = "https://wheels.vllm.ai/5df63a7203cdb9328d824a27b682e77c7b9928be/vllm-0.32.0%2Bcu129-cp38-abi3-manylinux_2_28_x86_64.whl" }
+
+# ---------------------------------------------------------------------------
+# Separate "robocasa" environment (2026-12-03): RoboCasa 0.2 from the ReMemBench
+# fork (has NavigateKitchen + the Mem* tasks) on the ShahRutav robosuite fork
+# (abs_robot). Its pins (numpy 1.23.3, numba 0.56.4, mujoco 3.2.6) need py 3.10
+# and would downgrade the default env. Only for rendering / data generation;
+# the SD3 cache and world models run in the default env.
+# Use:  pixi run -e robocasa python ...
+# ---------------------------------------------------------------------------
+[feature.robocasa.dependencies]
 python = "3.10.*"
 pip = "*"
-libglvnd = "*"
 
-[feature.remembench.pypi-dependencies]
+[feature.robocasa.pypi-dependencies]
 robosuite = { path = "submodules/robosuite", editable = true }
 robocasa = { path = "submodules/ReMemBench", editable = true }
+h5py = "*"
+imageio-ffmpeg = "*"
+zarr = "<3"
 
-[feature.remembench.tasks]
-remembench-download-assets = { cmd = "python robocasa/scripts/download_kitchen_assets.py", cwd = "submodules/ReMemBench" }
-remembench-setup-macros = { cmd = "python robocasa/scripts/setup_macros.py", cwd = "submodules/ReMemBench" }
+# ---------------------------------------------------------------------------
+# Separate "rmbench" environment (2026-12-04): RMBench (submodules/rmbench,
+# RoboTwin 2.0 based, SAPIEN 3 + mplib + CuRobo). Its pins (torch 2.4.1,
+# numpy 1.26.4, sapien 3.0.0b1, py 3.10) would fight the default env.
+# The CUDA 12.4 toolkit is only here to compile CuRobo and pytorch3d.
+# After `pixi install -e rmbench`, run once:  bash scripts/setup_rmbench.sh
+# (pip-installs pytorch3d + CuRobo and applies RMBench's sapien/mplib patches).
+# Use:  pixi run -e rmbench python ...
+# ---------------------------------------------------------------------------
+[feature.rmbench.dependencies]
+python = "3.10.*"
+pip = "*"
+cuda-nvcc = "12.4.*"
+cuda-libraries-dev = "12.4.*"
+cuda-cudart-dev = "12.4.*"
+ninja = "*"
+setuptools = "69.5.*"   # RMBench install pins 69.5.1 (CuRobo build)
+
+[feature.rmbench.pypi-dependencies]
+torch = { version = "==2.4.1", index = "https://download.pytorch.org/whl/cu124" }
+torchvision = { version = "==0.19.1", index = "https://download.pytorch.org/whl/cu124" }
+numpy = "==1.26.4"
+opencv-python = "==4.10.0.84"
+opencv-python-headless = "==4.10.0.84"
+transforms3d = "==0.4.2"
+sapien = "==3.0.0b1"
+scipy = "==1.10.1"
+mplib = "==0.2.1"
+gymnasium = "==0.29.1"
+trimesh = "==4.4.3"
+open3d = "==0.18.0"
+imageio = "==2.34.2"
+imageio-ffmpeg = "*"
+pydantic = ">=2.5"
+pyyaml = ">=6"
+zarr = "<3"
+huggingface-hub = "==0.25.0"
+h5py = ">=3.8"
+websockets = ">=14.0"
+msgpack = ">=1.0.8"
+msgpack-numpy = ">=0.4.8"
+rich = ">=13.7"
+pyglet = "<2"
+moviepy = "*"
+termcolor = "*"
+av = "*"
+matplotlib = "*"
+wandb = "*"
+warp-lang = "==1.12.0"
+diffusers = "==0.11.1"   # XPolicyLab DP (Diffusion Policy) pins
+einops = "==0.4.1"
+omegaconf = "*"
+xpolicylab = { path = "submodules/rmbench/XPolicyLab", editable = true }
 
 [environments]
-remembench = { features = ["remembench"], no-default-feature = true }
+vlm = { features = ["vlm"], no-default-feature = true }
+vllm = { features = ["vllm"], no-default-feature = true }
+robocasa = { features = ["robocasa"], no-default-feature = true }
+rmbench = { features = ["rmbench"], no-default-feature = true }
 
 [tasks]
 # convenience shortcuts — run with `pixi run <name>`
@@ -167,4 +276,4 @@ train-smt-phase1-window60-alignpos = "python scripts/train_smt_phase1.py --confi
 train-smt-phase1-window60-alignself = "python scripts/train_smt_phase1.py --config-name train_memtest4_window60_alignself_phase1"
 train-smt-phase1-window60-alignselfpred = "python scripts/train_smt_phase1.py --config-name train_memtest4_window60_alignselfpred_phase1"
 midhold-probe-phase1 = "python scripts/midhold_probe_phase1.py"
-delta-extract = "python scripts/delta_extract.py"          # stage 2: python3 scripts/delta_analyze.py (system python, needs scikit-learn)
+delta-extract = "python scripts/delta_extract.py"          # stage 2: python scripts/delta_analyze.py

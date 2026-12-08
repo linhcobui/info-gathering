@@ -17,3 +17,12 @@
 [submodule "submodules/ogbench"]
 	path = submodules/ogbench
 	url = https://github.com/seohongpark/ogbench.git
+[submodule "submodules/adaptive_wm"]
+	path = submodules/adaptive_wm
+	url = https://github.com/CMU-IntentLab/adaptive_wm.git
+[submodule "submodules/imprint"]
+	path = submodules/imprint
+	url = https://github.com/amazon-far/imprint.git
+[submodule "submodules/rmbench"]
+	path = submodules/rmbench
+	url = https://github.com/robotwin-Platform/rmbench

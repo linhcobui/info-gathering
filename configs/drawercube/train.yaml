@@ -1,0 +1,12 @@
+# Two-drawer cube play data (docs/DRAWERCUBE_DATA.md). Generator: scripts/generate_drawercube.py
+out: data/drawercube_train.zarr
+n_episodes: 5000
+resolution: 64          # rendered directly at 64 px (no 224 render; user decision 2026-11-07, disk)
+camera: front_pixels    # the env's pixel camera
+env_version: v1         # v1 = this store (2026-11-08); v2 = front-left camera + full-height drawer fronts (src/drawercube/env.py)
+fps: 20                 # OGBench control step 0.05 s
+master_seed: 0          # episode i, attempt a uses seed master_seed * 10_000_000 + i * 100 + a
+max_attempts: 20        # an episode whose outcome checks fail is regenerated with the next seed
+rgb_zstd_level: 9     # zstd 22 was ~8 % smaller but the single writer couldn't keep up
+write_batch: 20       # episodes per bulk append
+workers: 16

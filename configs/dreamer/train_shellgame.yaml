@@ -1,0 +1,75 @@
+# Memory benchmark, shell game: DreamerV3 baseline (r2dreamer with rep_loss "dreamer": pixel reconstruction
+# through the jointly trained native decoder; no reward / continue losses -- there are no rewards).
+# Rules: .claude/skills/memory-benchmark/SKILL.md. Data: docs/SHELLGAME_DATA.md.
+#   - frames rendered at 224 px, read at 64 px (PIL BOX resize, data/cache/shellgame_train_64px.zarr, built once)
+#   - frameskip 1; 3-D action (one lift bit per cup), one per frame
+#   - whole episodes (28-70 frames) as one window, padded to 70 by repeating the final frame, padded steps
+#     masked out of every loss (world_model.models.r2dreamer.agent.wm_losses)
+#   - all 7,200 training episodes train; no holdout split
+#
+#   pixi run train-wm --config-name train_shellgame [overrides]
+# Standalone on purpose: train.yaml's `data: cups_memtest0` default lives under configs/dreamer/data/, which
+# .gitignore hides (not in the repo), so this file does not inherit train.yaml.
+defaults:
+  - model: r2dreamer
+  - _self_
+
+hydra:
+  run:
+    dir: ${logdir}
+  job:
+    chdir: false
+
+data:
+  _target_: info_gathering.dataset_shellgame.shellgame_datasets
+  zarr_path: data/shellgame_train.zarr
+  image_size: ${model.image_size}
+  cache_dir: data/cache
+  pad_to: 70                      # longest training episode (3 swaps, 3 end lifts); fixed batch shape
+
+model:
+  name: dreamerv3
+  image_size: 64
+  native:
+    size: size12M
+    overrides:
+      rep_loss: dreamer           # DreamerV3: reconstruction shapes the latent; decoder trained jointly
+      compile: true
+
+logdir: logdir/world_model/${model.name}_shellgame/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+seed: 0
+device: cuda:0
+
+loader:
+  batch_size: 64                  # batch-size sweep (SKILL.md, Hyperparameters and compute): frames/s plateaus at 64
+  num_workers: 4
+
+trainer:
+  steps: 85000                   # ~4.8 h at 4.95 steps/s (4090), sized for a <= 5.5 h run
+  log_every: 250
+  eval_every: 1000000000          # no holdout split, so no holdout eval and no wm_best.pt
+  best_metric: opt/loss
+  ckpt_every: 2500                # overwrite checkpoints/wm_latest.pt (also written at the end)
+  resume: null
+
+# cheap F1-by-swap-count eval on a fixed subset of the eval store, logged to wandb (shellgame_eval/*)
+periodic_eval:
+  every: 5000
+  keep_checkpoints: true          # also keep checkpoints/wm_step<step>.pt at each periodic eval
+  fn:
+    _target_: info_gathering.shellgame_score.periodic_eval_fn
+    zarr_path: data/shellgame_eval.zarr
+    image_size: ${model.image_size}
+    cache_dir: data/cache
+    per_swap: 8                   # 8 episodes x 31 swap counts = 248 episodes, fixed seed
+    seed: 0
+    batch_size: 64
+
+wandb:
+  project: info-gathering-wm
+  entity: null
+  group: dreamerv3_shellgame
+  mode: online
+  tags: [shellgame, memory-benchmark, dreamerv3, baseline]
+
+tensorboard: true

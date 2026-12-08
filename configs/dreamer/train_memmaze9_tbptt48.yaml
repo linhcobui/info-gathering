@@ -1,0 +1,71 @@
+# Memory Maze 9x9, official offline dataset (Pasukonis et al. 2022): DreamerV3 world model (r2dreamer, rep_loss
+# "dreamer" = image reconstruction, size12M: deter 2048 = the paper's RSSM state size) with sequential truncated BPTT,
+# to reproduce the paper's offline-probing baseline RSSM (TBTT): walls 94.0 %, objects MSE 6.2 (Table 4).
+# Data: docs/MEMORY_MAZE.md; data/memmaze9_train.zarr = our own 29k eps x 1001 frames (scripts/generate_memmaze.py,
+#   policy thresholds calibrated to match the official data's action mix / coverage / speed, user 2026-12-07: "make our
+#   own equivalent dataset"); data/memmaze9_off_eval.zarr = the official 1k eval eps (new mazes, the paper's eval set).
+#   - 64 px frames as given, frameskip 1 (the env already acts at 4 Hz), 6-D one-hot action, no proprio
+#   - 32 streams x 48-step windows = the paper's batch (32 sequences x 48); carried (detached) state between windows
+#     ("RSSM (TBTT)"), is_first at episode starts. Paper: 1M gradient steps; checkpoints every 50k so the 150k
+#     equal-steps point (house rule) can be probed too.
+#
+#   pixi run train-wm --config-name train_memmaze9_tbptt48
+defaults:
+  - model: r2dreamer
+  - _self_
+
+hydra:
+  run:
+    dir: ${logdir}
+  job:
+    chdir: false
+
+data:
+  _target_: memmaze.streams.memmaze_streams
+  zarr_path: data/memmaze9_train.zarr        # our own 29k episodes (policy calibrated to the official data)
+  eval_path: data/memmaze9_off_eval.zarr
+  batch_size: 32                  # streams
+  window: 48
+  seed: ${seed}
+  holdout_episodes: 32
+
+model:
+  name: dreamerv3
+  image_size: 64
+  carry_state: true
+  native:
+    size: size12M
+    overrides:
+      rep_loss: dreamer
+      compile: true
+      accum_steps: 1
+
+logdir: logdir/world_model/${model.name}_memmaze9_tbptt48/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+seed: 0
+device: cuda:0
+
+loader:
+  batch_size: 2
+  num_workers: 2
+
+trainer:
+  steps: 1000000
+  log_every: 500
+  eval_every: 10000
+  best_metric: opt/loss
+  ckpt_every: 5000
+  resume: null
+
+periodic_eval:
+  every: 50000
+  keep_checkpoints: true          # wm_step<step>.pt every 50k (~105 MB each, ~2.1 GB total)
+  fn: null
+
+wandb:
+  project: info-gathering-wm
+  entity: null
+  group: dreamerv3_memmaze9
+  mode: online
+  tags: [memmaze, memmaze9, dreamerv3, baseline, tbptt48, sequential, official_data]
+
+tensorboard: true

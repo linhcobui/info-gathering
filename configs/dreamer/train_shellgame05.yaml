@@ -1,0 +1,21 @@
+# Memory benchmark, shell game: the second DreamerV3 run, trained on 0-5 swaps (data/shellgame_train05.zarr,
+# configs/shellgame/train05.yaml: 7,200 episodes drawn uniformly without replacement from all 65,520 tuples of 0-5
+# swaps). Everything else is train_shellgame.yaml's (the 0-3 run): 64 px, batch 64, whole-episode windows,
+# 85,000 steps, same hyperparameters, same periodic eval (v1 store, 8 per swap count). Only the store, the window
+# (padded to 82 = 16 + 6*5 + 12*3, the longest 0-5 episode), the logdir and the wandb group / tags differ.
+#
+#   STEPS=85000 BATCH=64 SEED=0 CONFIG=train_shellgame05 bash scripts/dreamerv3_shellgame_chain.sh
+#   pixi run train-wm --config-name train_shellgame05 [overrides]          # training only
+defaults:
+  - train_shellgame
+  - _self_
+
+data:
+  zarr_path: data/shellgame_train05.zarr
+  pad_to: 82                      # longest training episode (5 swaps, 3 end lifts); fixed batch shape
+
+logdir: logdir/world_model/${model.name}_shellgame05/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+
+wandb:
+  group: dreamerv3_shellgame05
+  tags: [shellgame, memory-benchmark, dreamerv3, baseline, train0-5]

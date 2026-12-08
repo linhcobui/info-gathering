@@ -30,8 +30,9 @@ def get_env(cfg):
     key = json.dumps(cfg, sort_keys=True)
     if key not in _ENV:
         _ENV.clear()
+        res = int(cfg.get('render_resolution') or cfg['resolution'])     # v4: render at 512, store the box mean
         _ENV[key] = BarEnv(
-            cfg, ob_type='pixels', width=cfg['resolution'], height=cfg['resolution'], visualize_info=False,
+            cfg, ob_type='pixels', width=res, height=res, visualize_info=False,
             terminate_at_goal=False, pixel_transparent_arm=cfg['env']['pixel_transparent_arm'],
             assets_dir=cfg['env']['assets_dir'],
         )
@@ -42,6 +43,19 @@ def close_envs():
     for env in _ENV.values():
         env.close()
     _ENV.clear()
+
+
+def box_mean(img, res):
+    """Exact integer (k x k) box mean, round half up, of a (R, R, 3) uint8 render to (res, res, 3) (cube-drawer v3)."""
+    k = img.shape[0] // res
+    return ((img.reshape(res, k, res, k, 3).astype(np.uint32).sum((1, 3)) + k * k // 2) // (k * k)).astype(np.uint8)
+
+
+def open_video(path, crf):
+    """H.264 mp4 writer, 20 fps, yuv420p (as cube-drawer v3's 512 px videos)."""
+    return imageio.get_writer(str(path), fps=20, codec='libx264', quality=None, pixelformat='yuv420p',
+                              macro_block_size=16, ffmpeg_log_level='error',
+                              ffmpeg_params=['-crf', str(crf), '-preset', 'veryfast', '-threads', '2'])
 
 
 def episode_seed(master_seed, index, retry=0):
@@ -265,13 +279,21 @@ def compose_play_debug_frame(dbg_front, dbg_side, rgb, rgb_front, lines):
 
 
 def run_play_episode(cfg, seed, w_right=None, debug=False, plan=None, bar_pose=None, noise_xi=None, max_steps=None,
-                     probe_s=None, probe_lift=None, smash_s=None, restore_state=None):
+                     probe_s=None, probe_lift=None, smash_s=None, restore_state=None, video_path=None,
+                     pre_lifted=False):
     """One play episode (ogbar.play.PlayEpisode): fixed length cfg['episode_length'] (cut off mid-segment), shorter
     only if the bar leaves the workspace. `rgb` comes from env.pixel_camera (side view); `rgb_front` (front_pixels) only
     with env.record_front (user 2026-10-14: dropped by default, the world model uses the side view only).
     Eval episodes (scripts/generate_ogbar_eval.py) fix the plan, start pose (x, y, yaw), noise level, length cap and the
-    probes' grasp points / lift; with an explicit plan the episode ends when the plan does."""
+    probes' grasp points / lift; with an explicit plan the episode ends when the plan does.
+    cfg['render_resolution'] (v4): the env renders at that size; every frame goes to the mp4 `video_path` and `rgb`
+    stores its exact box mean at cfg['resolution']."""
     env = get_env(cfg)
+    hi = cfg.get('render_resolution')
+    if hi and int(hi) % int(cfg['resolution']):
+        raise ValueError(f"render_resolution {hi} must be a multiple of resolution {cfg['resolution']}")
+    if hi and debug:
+        raise ValueError('debug videos are not supported with render_resolution')
     T = cfg['episode_length'] if max_steps is None else int(max_steps)
     hl, nz, pc = cfg['health'], cfg['noise'], cfg['play']
     options = {k: v for k, v in (('w_right', None if w_right is None else float(w_right)), ('bar_pose', bar_pose))
@@ -303,15 +325,22 @@ def run_play_episode(cfg, seed, w_right=None, debug=False, plan=None, bar_pose=N
             'bar_yaw_mod_pi', 'bar_in_hand_pose', 'effector_pos', 'effector_yaw', 'gripper_opening', 'gripper_contact',
             'pad_contact_l', 'pad_contact_r', 'bar_floor_contact', 'bar_slot_contact', 'bar_in_slot', 'grasped',
             'segment_type', 'segment_idx', 'oracle_phase', 'probe_stage', 'pickup_idx', 'grasp_offset_s', 'com_estimate',
-            'target_pos', 'target_yaw', 'success')
+            'target_pos', 'target_yaw', 'success', 'proprio')
     F = {k: [] for k in keys}
+    video = open_video(video_path, cfg.get('video_crf', 18)) if (hi and video_path) else None
     debug_frames = []
     play = None
 
     def before_step(a, a_clean, lab):
         """Frame t = the state before action t (play.ob / play.info)."""
         o, inf = play.ob, play.info
+        if hi:
+            if video is not None:
+                video.append_data(o)
+            o = box_mean(o, int(cfg['resolution']))
         F['rgb'].append(o)
+        F['proprio'].append(np.r_[inf['proprio/effector_pos'], inf['proprio/effector_yaw'][:1],
+                                  inf['proprio/gripper_opening'][:1]])
         if record_front or debug:
             F['rgb_front'].append(env.render(camera='front_pixels'))
         F['state'].append(env.compute_state_observation())
@@ -376,8 +405,19 @@ def run_play_episode(cfg, seed, w_right=None, debug=False, plan=None, bar_pose=N
                        before_step=before_step, noise_rng=noise_rng, n_probe_max=pc['n_probe_max'],
                        p_pair=pc['p_pair'], p_smash=pc['p_smash'], n_free_max=pc['n_free_max'],
                        lift_range=tuple(pc['lift_range']), p_free=pc.get('p_free', 0.5),
-                       free_max_action=pc.get('free_max_action'), probe_s=probe_s, probe_lift=probe_lift, smash_s=smash_s)
-    log = play.run(ob, info, plan=plan)
+                       free_max_action=pc.get('free_max_action'), probe_s=probe_s, probe_lift=probe_lift, smash_s=smash_s,
+                       com_rule=pc.get('com_rule', 'legacy'))
+    if pre_lifted:                  # insert demos (scripts/generate_ogbar_insert.py): allow a slide-in as the first unit
+        play._lifted = True
+    if pc.get('turn_plan') is not None:  # turn expert (scripts/generate_ogbar_turn.py)
+        play.turn_plan = tuple(pc['turn_plan'])
+    try:
+        log = play.run(ob, info, plan=plan)
+    finally:
+        if video is not None:
+            video.close()
+    if play.turn_plan is not None and (play.turn_failed or not play.turn_done):
+        raise Rejected('turn failed (slip / no swap / unreachable) or never happened')
     T = len(F['rgb'])
     if T == 0:
         # No point of the bar was reachable at the start (e.g. it starts right next to the arm's base): nothing to record.
@@ -399,6 +439,7 @@ def run_play_episode(cfg, seed, w_right=None, debug=False, plan=None, bar_pose=N
     for k, v in F.items():
         if k not in frames and k != 'rgb_front':
             frames[k] = np.asarray(v, dtype=np.float32)
+    frames['com_offset'] = np.full(T, mass.com_offset, dtype=np.float32)   # the hidden CoM c (m), every frame
     frames['terminal'] = np.zeros(T, dtype=bool)
     frames['terminal'][-1] = play.out_of_bounds or play.unreachable
 
@@ -446,8 +487,12 @@ def run_play_episode(cfg, seed, w_right=None, debug=False, plan=None, bar_pose=N
                + f" smash seated {int(episode['n_smash_seated'])}/{counts['smash']}"
                + ('' if play.c_est is None else f" | COM est {play.c_est*100:+.1f}cm") + f" xi={xi:.3f} T={T}"
                + (' UNREACHABLE' if play.unreachable else ''))
+    meta = dict(plan=list(play.plan), plans=[list(u) for u in play.plans],
+                search=list(play.search_log), search_est=play.search_est, turn_plan=play.turn_plan,
+                segments=[{k: (float(v) if isinstance(v, (float, np.floating)) else v) for k, v in g.items()
+                           if isinstance(v, (str, int, float, bool, np.floating, np.integer, np.bool_))} for g in log])
     return dict(frames=frames, episode=episode, tables={'segment': segments, 'pickup': pickups},
-                debug_frames=debug_frames, summary=summary)
+                debug_frames=debug_frames, summary=summary, meta=meta)
 
 
 def run_episode_with_retries(job):
@@ -455,12 +500,22 @@ def run_episode_with_retries(job):
     cfg, master_seed, index, w_right, debug = job
     reasons = []
     run = run_play_episode if (cfg.get('play') or {}).get('enabled') else run_episode
+    vdir = Path(cfg['video_dir']) if cfg.get('render_resolution') else None
     for retry in range(cfg['health']['max_retries'] + 1):
         seed = episode_seed(master_seed, index, retry)
+        kw = {}
+        if vdir is not None:
+            kw['video_path'] = tmp = vdir / f'ep{index:05d}.r{retry}.tmp.mp4'
         try:
-            return seed, run(cfg, seed, w_right=w_right, debug=debug), retry, reasons
+            res = run(cfg, seed, w_right=w_right, debug=debug, **kw)
         except Rejected as e:
             reasons.append(str(e))
+            if vdir is not None:
+                tmp.unlink(missing_ok=True)
+            continue
+        if vdir is not None:
+            tmp.replace(vdir / f'ep{index:05d}.mp4')
+        return seed, res, retry, reasons
     raise RuntimeError(f'episode {index}: {len(reasons)} rejections in a row: {reasons[-3:]}')
 
 
@@ -497,6 +552,14 @@ def generate(cfg, n, zarr_path, video_dir, append=False, w_right_values=None, n_
             reasons_all += reasons
             rec.add_episode(res['frames'], res['episode'], res['tables'], seed)
             ep = res['episode']
+            if 'meta' in res:                                  # one JSON line per episode (as cube-drawer's)
+                line = dict(index=first + i, seed=int(seed), retries=int(retries),
+                            **{k: (v.tolist() if isinstance(v, np.ndarray) else v.item()) for k, v in ep.items()},
+                            **res['meta'])
+                if cfg.get('render_resolution'):
+                    line['video'] = os.path.join(cfg['video_dir'], f'ep{first + i:05d}.mp4')
+                with open(os.path.join(zarr_path, 'episodes.jsonl'), 'a') as f:
+                    f.write(json.dumps(line, default=float) + '\n')
             if res['debug_frames']:
                 wl, wr = float(ep['w_left']) * 1000, float(ep['w_right']) * 1000
                 name = f'{video_prefix}_{first + i}_WL{wl:.0f}_WR{wr:.0f}.mp4'
@@ -530,6 +593,12 @@ def finalize_store(rec, cfg, master_seed):
         'pickup_outcomes': list(OUTCOMES),
         'oracle_phases': {str(k): v for k, v in PHASE_NAMES.items()},
         **play_attrs,
+        **({'render_resolution': cfg['render_resolution'], 'video_dir': cfg['video_dir'],
+            'video_format': f"H.264 mp4, 20 fps, yuv420p, CRF {cfg.get('video_crf', 18)}; ep<index:05d>.mp4 frame t = rgb[t]",
+            'rgb_from': f"exact {cfg['render_resolution'] // cfg['resolution']}x{cfg['render_resolution'] // cfg['resolution']} "
+                        f"box mean (integer, round half up) of the {cfg['render_resolution']} px render"}
+           if cfg.get('render_resolution') else {}),
+        'complete': bool(cfg.get('n_episodes')) and rec.n_episodes >= int(cfg['n_episodes']),
     })
 
 

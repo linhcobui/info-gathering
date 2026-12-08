@@ -4,6 +4,8 @@
     pixi run train-wm trainer.steps=1000 wandb.mode=offline
     pixi run train-wm logdir=<run dir> trainer.resume=auto     # continue a run
 """
+import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,12 +16,19 @@ import hydra  # noqa: E402
 import torch  # noqa: E402
 from hydra.utils import instantiate  # noqa: E402
 from omegaconf import DictConfig, OmegaConf  # noqa: E402
-from torch.utils.data import DataLoader  # noqa: E402
+from torch.utils.data import DataLoader, IterableDataset  # noqa: E402
 
 from world_model.training.loop import to_device, train_loop  # noqa: E402
 from world_model.utils.checkpoint import CheckpointManager  # noqa: E402
 from world_model.utils.logger import Logger  # noqa: E402
 from world_model.utils.seeding import seed_everything  # noqa: E402
+
+
+def git_state():
+    """Commit and dirty flag of the repo, for the run's config."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
 
 
 def resume_path(resume, checkpoints):
@@ -49,14 +58,23 @@ def main(cfg: DictConfig):
         print(f"resumed from {Path(ckpt).resolve()} at step {start_step}")
 
     config = OmegaConf.to_container(cfg, resolve=True)
+    config["git"] = git_state()
     logger = Logger(logdir, config, cfg.wandb, job_type="world_model", name=f"{cfg.model.name}/{logdir.name}",
                     group=cfg.wandb.group, run_id=state["wandb_run_id"] if state else None,
                     tensorboard=cfg.tensorboard)
 
     loader_kwargs = dict(batch_size=cfg.loader.batch_size, num_workers=cfg.loader.num_workers, pin_memory=True,
                          persistent_workers=cfg.loader.num_workers > 0)
-    train_loader = DataLoader(train_set, shuffle=True, drop_last=True, **loader_kwargs)  # fixed shapes for compile
-    holdout_loader = DataLoader(holdout_set, shuffle=False, drop_last=False, **loader_kwargs)
+    if isinstance(train_set, IterableDataset):
+        # a stream that yields whole, ordered batches (sequential TBPTT, e.g. drawercube.streams.EpisodeStreams):
+        # one worker keeps batch order, so row i of each batch continues row i of the previous one
+        train_loader = DataLoader(train_set, batch_size=None, num_workers=1, pin_memory=True, prefetch_factor=4,
+                                  persistent_workers=True)
+    else:
+        train_loader = DataLoader(train_set, shuffle=True, drop_last=True, **loader_kwargs)  # fixed shapes for compile
+    # no holdout split (e.g. the shell-game benchmark trains on every training episode): no holdout eval
+    holdout_loader = (DataLoader(holdout_set, shuffle=False, drop_last=False, **loader_kwargs)
+                      if holdout_set is not None else None)
 
     best_metric = str(cfg.trainer.best_metric)
     best_value = state.get("best_holdout", float("inf")) if state else float("inf")
@@ -80,12 +98,33 @@ def main(cfg: DictConfig):
         return {"kind": "world_model", "step": step, "config": config, "model": model.train_state_dict(),
                 "best_holdout": best_value, "wandb_run_id": logger.run_id}
 
-    print(f"train {len(train_set)} windows x {train_set.window} steps | holdout {len(holdout_set)} | "
+    callbacks = [(int(cfg.trainer.eval_every), evaluate)] if holdout_loader is not None else []
+    periodic = cfg.get("periodic_eval")
+    if periodic is not None and periodic.get("every"):
+        # e.g. info_gathering.shellgame_score.periodic_eval_fn: a fixed eval subset scored on imagined frames
+        # fn: null keeps only the step checkpoints (scored afterwards by a separate process)
+        score_fn = instantiate(periodic.fn) if periodic.get("fn") is not None else None
+        snapshots = CheckpointManager(logdir / "checkpoints", "wm")
+
+        def periodic_eval(step):
+            if score_fn is not None:
+                scalars, table = score_fn(model)
+                logger.scalars(step, scalars)
+                (logdir / "periodic_eval").mkdir(exist_ok=True)
+                with (logdir / "periodic_eval" / "f1_by_swaps.jsonl").open("a") as f:
+                    f.write(json.dumps({"step": step, "table": table}) + "\n")
+            if periodic.get("keep_checkpoints"):
+                snapshots.save(f"step{step:07d}", state_fn(step))
+
+        callbacks.append((int(periodic.every), periodic_eval))
+
+    print(f"train {len(train_set)} windows x {train_set.window} steps | "
+          f"holdout {len(holdout_set) if holdout_set is not None else 0} | "
           f"action_dim {train_set.action_dim} | logdir {logdir}")
     train_loop(model.train_step, train_loader, cfg.device, logger, checkpoints, state_fn,
                steps=int(cfg.trainer.steps), log_every=int(cfg.trainer.log_every),
                ckpt_every=int(cfg.trainer.ckpt_every), start_step=start_step,
-               callbacks=[(int(cfg.trainer.eval_every), evaluate)])
+               callbacks=callbacks)
     logger.close()
 
 

@@ -1,9 +1,24 @@
 ---
 name: smt
-description: Score and compare SMT world-model runs (smt_prelim / smt_phase1) on memtest4 — F1 split by seen vs unseen swap sequences and 5 swaps (pixel eval or onset probe), the Naive / Align-self / Align-privileged comparison table and t-SNE, plus where runs live and how to evaluate them. Use when asked for F1 / results / a comparison table / t-SNE for any SMT run, or to evaluate a new one.
+description: Score and compare the OLD SMT world-model runs (smt_prelim / smt_phase1, WINDOW60, Align-self, Align-privileged, ALL3 / ALL3-U) on the memtest4 stores — F1 split by seen vs unseen swap sequences and 5 swaps (pixel eval or onset probe), the Naive / Align-self / Align-privileged comparison table and t-SNE, and the reference numbers. Those runs and the memtest4 data are NOT on this machine (new machine 2026-11); only the scripts, the smt_phase1 / smt_prelim configs and the scoring method remain. Use when asked about those old results or how they were scored, or to re-score a regenerated memtest4 run. For current SMT work on SD3 latents (P_z→future, carried b, KL annealing) use the smt-sd3, smt-objectives and carried-belief skills.
 ---
 
 # SMT runs on memtest4: how to get the numbers
+
+> **Not on this machine (checked 2026-12-08).** The project moved to a new GPU machine in 2026-11 and only the git
+> repo came along. Missing here: every run under `logdir/world_model/smt_prelim_*` and `smt_phase1_*` (incl.
+> `smt_phase1_memtest4{,_big,_depth1}`, `smt_phase1_all3{,u}`), every `data/memtest4*.zarr` store and label file
+> (`data/labels_*.npz`, `data/pairs_*.npz`), the configs `configs/data/memtest4*.yaml` (git-ignored by the `data/`
+> pattern, so never committed; `scripts/generate_memtest4.py` defaults to `configs/data/memtest4.yaml` and would need
+> it rewritten), and the figures (e.g. `figures/tsne_naive_self_privileged.png`). Present: the scripts named below,
+> the pixi tasks (`eval-smt-phase1`, `eval-smt-prelim`, `onset-probe-phase1`, `midhold-probe-phase1`),
+> `configs/smt_phase1/`, `configs/smt_prelim/`, and the result docs listed at the end. Every number below was measured
+> on the old machine; every path below is an old-machine path. Nothing here can be re-run until the stores are
+> regenerated and the runs retrained (expect numbers to move: new stores are statistically the same, not identical).
+> The scoring method is unchanged and is what this skill is still for.
+>
+> Current SMT work is on SD3 latents of the shell-game 0–4 store and OGBar, with its own scoring (eval v2 exact find,
+> K = 16; MLP probes): skills `smt-sd3`, `smt-objectives`, `carried-belief`, `shellgame`.
 
 ## The standard table (one command)
 
@@ -68,7 +83,7 @@ pixi run python scripts/onset_f1_compare.py "Naive=$M/window60_phase1:data/memte
 
 ```bash
 pixi run python scripts/rest_states_extract.py --out <npz> --device cuda:N "NAME=<run dir>:<training zarr>:<n trained>" ...
-python3 scripts/rest_states_tsne.py <npz> figures/<name>.png "NAME=subtitle" ...       # system python3 (sklearn)
+pixi run python scripts/rest_states_tsne.py <npz> figures/<name>.png "NAME=subtitle" ...   # sklearn is in the pixi env here
 ```
 
 - **What's plotted:** posterior states at motionless hold frames of `memtest4_eval`, one column per
@@ -119,7 +134,8 @@ non-strictly and only tolerates those keys. It reproduced the original 0–4 eva
 differences in 630 rows).
 
 The GPUs are shared with another user's jobs, so check `nvidia-smi` first. Use the scratchpad for
-throwaway scripts. `sklearn` is in system `python3`, not the pixi env.
+throwaway scripts. On this machine `sklearn` is in the pixi env, not in system `python3` (the reverse of the old
+machine).
 
 ## Do not propose no-obs ("noobs") reward decoders
 
@@ -210,3 +226,16 @@ t-SNE: `figures/tsne_naive_self_privileged.png`. Neighbour scores:
 
 Other result docs: `docs/SMT_PHASE1_RESULTS.md` (ALIGN-*), `docs/SYMBOLIC_ABLATIONS.md`, `docs/DELTA_RESULTS.md`,
 `docs/TWIN_FINETUNE_RESULTS.md`, `docs/WINDOW60_RESULTS.md`, `docs/WINDOW60_ALIGNPOS.md`.
+
+## Later memtest4 work (old machine, summary only)
+
+- **ALL3** (`data/memtest4_all3.zarr`, every order of 0–3 swaps, tested 0–8; `docs/ALL3_RESULTS.md`): accuracy at
+  4 / 8 swaps: Naive 0.60 / 0.41, Align-self-predictions 0.94 / 0.76, Align-privileged 1.00 everywhere; the
+  user-named HAND-CRAFTED-BACKTRACKING run 1.00 on 0–8. An old DreamerV3 on the same store (25.5k steps × 16) fell to
+  0.52–0.70 at 7–8 swaps; that baseline was undertrained (see `docs/SHELLGAME_DREAMER.md`).
+- **ALL3-U** (closed starts and uncertainty; setup in `docs/ALL3U.md`). The later splice-pair runs are not written up
+  in a doc (only in Claude's memory notes): Align-Walk (splice pairs + uniformity push on negatives) was the best
+  zero-privilege SMT run; Align-Walk + DMT scored F1 1.00 at every depth 0–8 on shown starts, but uncertain beliefs
+  (1/3, 1/2) were not kept.
+- The swap-tree t-SNE house style (same-size dots, no start rings, legend = ball cup only) applies to any new
+  swap-tree t-SNE (`scripts/tsne_tree_sg.py --same-size`).

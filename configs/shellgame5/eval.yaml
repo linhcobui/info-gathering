@@ -1,0 +1,68 @@
+# 5-cup shell game eval store (the 5-cup analogue of eval v2; docs/SHELLGAME5_DATA.md): unique (ball_start, swap
+# sequence) pairs per swap count n = 0..30, all of them when there are <= 64 (n = 0: 5, n = 1: 50), else 64 drawn
+# without replacement: 5 + 50 + 29 x 64 = 1,911 episodes. The start always shows the ball: lift all or the ball's
+# cup, exactly half each within every n. Real context ends on the last swap frame; then five single-cup end-lift
+# branches, one per cup (real frames stored for each).
+#   MUJOCO_GL=egl pixi run python scripts/generate_shellgame_eval_v2.py --config configs/shellgame5/eval.yaml \
+#       --out data/shellgame5_eval.zarr
+split: eval_v2
+seed: 1                      # master seed: draws the (ball, sequence) pairs; streams [seed, 1, n] order the start lifts
+max_swaps: 30                # n = 0..30
+per_n: 64                    # unique (ball_start, swap sequence) pairs per swap count (all of them if fewer)
+start_split: balanced        # exactly half lift-all / half the ball's cup within every n (3-cup eval v2: a coin)
+
+# the training stores whose first end lift must start right where the context ends, and whose episode lists are
+# compared with this one ((ball_start, swap sequence) overlap, recorded in attrs checks.train_overlap)
+train_reference: [data/shellgame5_train_k3.zarr, data/shellgame5_train_k6.zarr, data/shellgame5_train_k9.zarr,
+                  data/shellgame5_train_k12.zarr]
+train_configs: [configs/shellgame5/train_k3.yaml, configs/shellgame5/train_k6.yaml, configs/shellgame5/train_k9.yaml,
+                configs/shellgame5/train_k12.yaml]
+
+# phase durations (frames, one frame = one model step at fps): as configs/shellgame/train.yaml
+settle_frames: 2
+lift_up_frames: 4
+lift_shown_frames: 4
+lift_down_frames: 4
+swap_frames: 6               # regardless of the distance between the two slots
+tail_frames: 2
+
+# geometry (meters): 5 cups, closer together than the 3-cup scene (0.12), arcs twice as deep (0.06) so a moving
+# cup clears the standing cups it passes (cups are 0.085 m wide)
+n_cups: 5
+cup_spacing: 0.10            # slots at x = -0.20, -0.10, 0, 0.10, 0.20
+cup_rest_z: 0.05             # body z so flipped rim rests on floor
+cup_up_z: 0.17               # raised (revealed) body z
+arc_height_front: 0.12       # the rightward-moving cup arcs to +y (away from the camera) by this much
+arc_height_back: 0.12        # the leftward-moving cup arcs to -y (toward the camera)
+ball_radius: 0.03
+ball_z: 0.015
+
+# cup appearance, as configs/shellgame/train.yaml
+cup_color_mode: same
+cup_color_same: [0.75, 0.12, 0.12, 1.0]
+cup_colors_distinct:
+  - [1.00, 0.75, 0.80, 1.0]
+  - [0.75, 1.00, 0.80, 1.0]
+  - [0.75, 0.80, 1.00, 1.0]
+  - [0.80, 0.80, 0.75, 1.0]
+  - [0.90, 0.85, 1.00, 1.0]
+ball_rgba: [0.95, 0.60, 0.10, 1.0]
+
+# rendering: 224 px, 20 fps, the same head_on camera axes and fovy as the 3-cup stores, moved back to fit 5 cups
+resolution: 224
+fps: 20
+camera: head_on
+camera_pos: [0, -0.585, 0.455]
+camera_xyaxes: [1, 0, 0, 0, 0.65, 0.94]
+camera_fovy: 45
+
+# store
+chunk_frames: 512
+branch_chunk_episodes: 8       # branches/rgb chunk: 8 episodes x 5 branches x 12 frames
+compressor: zstd22               # numcodecs Zstd(level=22), lossless; see scripts/generate_shellgame.py COMPRESSORS
+
+# ball-pixel check (224 px): a pixel is ball-coloured if min(R, G) - B > ball_threshold (uint8 units); a lift shows
+# the ball if at least ball_min_pixels such pixels lie in the lifted slot's columns, and must have none otherwise
+ball_threshold: 60
+ball_min_pixels: 20
+zarr_path: data/shellgame5_eval.zarr

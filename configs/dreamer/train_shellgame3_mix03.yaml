@@ -1,0 +1,18 @@
+# Curriculum test, paired with train_shellgame3_k3.yaml (the control, which never learned memory): identical in every
+# setting (3-cup store, bf16, batch 64 as 2 x 32 on the 3060 Ti, 150k steps, seed 0, 4,860 training episodes) except
+# that the 4,860 episodes are drawn from ALL swap counts 0-3 of data/shellgame_train.zarr, in the store's proportions
+# (122 / 365 / 1,093 / 3,280 with 0 / 1 / 2 / 3 swaps; stratified, seed 0), instead of only its 3-swap episodes.
+#   pixi run train-wm --config-name train_shellgame3_mix03 model.native.overrides.accum_steps=2
+defaults:
+  - train_shellgame3_k3
+  - _self_
+
+data:
+  n_swaps: null
+  subsample: 4860
+  subsample_seed: 0
+
+logdir: logdir/world_model/${model.name}_shellgame3_mix03/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+
+wandb:
+  tags: [shellgame, memory-benchmark, dreamerv3, baseline, control, 3cups, mix03, curriculum]

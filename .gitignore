@@ -1,14 +1,29 @@
 .pixi/
-data/
+/data/
 # pixi environments
 .pixi/*
 !.pixi/config.toml
 .pixi/
-data/
-logdir/
+/data/
+/logdir/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
 /outputs/
 # figures stay local (regenerated from code)
 /figures/
+# run logs and wandb runs stay local
+/logs/
+/wandb/
+# no plots, videos, rendered reports or other visualisation artefacts
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.mp4
+*.webm
+*.svg
+docs/*.pdf
+scripts/qwen_value_report.html
+# memory export backup
+docs/claude-memory-export.tar.gz

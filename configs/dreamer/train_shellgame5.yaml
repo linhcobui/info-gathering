@@ -1,0 +1,41 @@
+# Memory benchmark, 5-cup shell game: DreamerV3 trained on EXACTLY k swaps (k = 3, 6, 9, 12; one store each,
+# 5,000 episodes, configs/shellgame5/train_k<k>.yaml), scored on the 5-cup eval (0-30 swaps, data/shellgame5_eval.zarr)
+# by a separate process from the kept step checkpoints. Everything else is train_shellgame.yaml's (the 3-cup run):
+# 64 px, batch 64 whole-episode windows, size12M, same optimiser and losses. Changes from the 3-cup run:
+#   - 5-D action (one lift bit per cup), from the store
+#   - autocast bfloat16 instead of float16 (no loss scaling)
+#   - accum_steps: the batch of 64 is split into equal chunks whose gradients are summed before the one optimizer
+#     step (the same update as the whole batch; agent.OfflineDreamer.update), set per GPU so batch 64 fits
+#   - 150,000 steps; step checkpoints every 5,000 kept for the learning curve and for extending the run
+# Per k:  pixi run train-wm --config-name train_shellgame5_k<k> [model.native.overrides.accum_steps=2]
+defaults:
+  - train_shellgame
+  - _self_
+
+data:
+  zarr_path: data/shellgame5_train_k3.zarr
+  pad_to: 70                      # 16 + 6k + 12*3: the longest k-swap episode
+
+model:
+  native:
+    overrides:
+      amp_dtype: bfloat16
+      accum_steps: 1
+
+loader:
+  batch_size: 64
+
+trainer:
+  steps: 150000
+  ckpt_every: 2500                # checkpoints/wm_latest.pt, for resume=auto
+
+periodic_eval:
+  every: 5000
+  keep_checkpoints: true          # checkpoints/wm_step<step>.pt every 5k
+  fn: null                        # scored separately (scripts/shellgame5_curve_watch.py)
+
+logdir: logdir/world_model/${model.name}_shellgame5_k3/${now:%Y-%m-%d_%H-%M-%S}_seed${seed}
+
+wandb:
+  group: dreamerv3_shellgame5
+  tags: [shellgame5, memory-benchmark, dreamerv3, baseline, k3]
