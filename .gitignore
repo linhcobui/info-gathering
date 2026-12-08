@@ -27,3 +27,6 @@ docs/*.pdf
 scripts/qwen_value_report.html
 # memory export backup
 docs/claude-memory-export.tar.gz
+# local-only result gallery and its images
+/docs/figures/
+docs/RESULTS.md
